@@ -1,0 +1,61 @@
+# One device in a fleet, updating its firmware over the air: download (with
+# retries and backoff), verify, install, reboot, and roll back if the new image
+# does not boot. Results are reported to the campaign that asked for the update.
+machine: ota_device
+version: 1
+initial: running
+hooks: hooks
+context_schema: ota_device.schema.json
+initial_context: { firmware: "1.0.0", target: null, attempts: 0, max_attempts: 3, campaign: null }
+
+states:
+  running:
+    on:
+      update: { to: downloading, guard: newer_firmware, actions: [accept_update] }
+
+  downloading:
+    entry: [start_download]
+    after: { 10m: download_timeout }
+    on:
+      downloaded: verifying
+      download_failed: { to: backing_off, actions: [count_attempt] }
+      download_timeout: { to: backing_off, actions: [count_attempt] }
+
+  backing_off:
+    after: { 1m: retry }
+    on:
+      retry:
+        - { to: downloading, guard: attempts_left }
+        - { to: failed, actions: [report_failure] }
+
+  verifying:
+    entry: [verify_image]
+    on:
+      verified: installing
+      corrupt: { to: failed, actions: [report_failure] }
+
+  installing:
+    entry: [install_image]
+    on:
+      installed: rebooting
+
+  rebooting:
+    entry: [reboot]
+    after: { 5m: boot_timeout }
+    on:
+      booted:
+        - { to: running, guard: booted_target, actions: [commit_firmware, report_success] }
+        - { to: rolling_back }
+      boot_timeout: rolling_back
+
+  rolling_back:
+    entry: [roll_back]
+    after: { 10m: boot_timeout }
+    on:
+      booted: { to: failed, actions: [report_failure] }
+      boot_timeout: { to: failed, actions: [report_failure] }
+
+  failed:
+    on:
+      update: { to: downloading, guard: newer_firmware, actions: [accept_update] }
+      acknowledge: running

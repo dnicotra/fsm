@@ -231,12 +231,17 @@ class Runtime:
         return self.router.live_actors()
 
     async def settle(self, timeout: float = 5.0) -> None:
-        """Wait until no event, outbox item or due timer is left to process. For tests and tools."""
+        """Wait until no event, outbox item or due timer is left to process. For tests and tools.
+
+        Adapters that do work of their own (simulated hardware, pollers) can
+        take part by defining ``idle() -> bool``.
+        """
         async with asyncio.timeout(timeout):
             quiet = 0
             while quiet < 3:
                 await asyncio.sleep(0)
-                if self.router.idle() and self.timers.idle() and await self.dispatcher.idle():
+                adapters_idle = all(a.idle() for a in self.dispatcher.adapters.values() if hasattr(a, "idle"))
+                if adapters_idle and self.router.idle() and self.timers.idle() and await self.dispatcher.idle():
                     quiet += 1
                 else:
                     quiet = 0

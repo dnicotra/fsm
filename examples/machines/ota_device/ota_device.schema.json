@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OTA device context",
+  "type": "object",
+  "properties": {
+    "firmware": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)*$" },
+    "target": { "type": ["string", "null"] },
+    "url": { "type": "string" },
+    "attempts": { "type": "integer", "minimum": 0 },
+    "max_attempts": { "type": "integer", "minimum": 1 },
+    "campaign": { "type": ["string", "null"] }
+  },
+  "required": ["firmware", "attempts", "max_attempts"]
+}

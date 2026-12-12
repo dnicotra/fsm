@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "garage door context",
+  "type": "object",
+  "properties": {
+    "cycles": { "type": "integer", "minimum": 0 },
+    "reversals": { "type": "integer", "minimum": 0 }
+  },
+  "required": ["cycles", "reversals"]
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "traffic light context",
+  "type": "object",
+  "properties": {
+    "cycles": { "type": "integer", "minimum": 0 },
+    "pedestrian_waiting": { "type": "boolean" },
+    "green_since": { "type": "number" },
+    "last_fault": { "type": "string" }
+  },
+  "required": ["cycles", "pedestrian_waiting"]
+}

@@ -1,0 +1,45 @@
+# Rolls a firmware version out to a list of devices (instances of ota_device),
+# collects their reports, and halts if too many fail.
+machine: ota_campaign
+version: 1
+initial: draft
+hooks: hooks
+context_schema: ota_campaign.schema.json
+initial_context:
+  firmware: null
+  url: null
+  devices: []
+  pending: []
+  updated: []
+  failed: []
+  max_failure_ratio: 0.25
+
+states:
+  draft:
+    on:
+      configure: { actions: [configure] }
+      add_devices: { actions: [add_devices] }
+      launch: { to: rolling_out, guard: ready_to_launch, actions: [send_updates] }
+
+  rolling_out:
+    after: { 2h: deadline }
+    on:
+      device_updated:
+        - { to: succeeded, guard: last_report_all_good, actions: [record_success, summarise] }
+        - { to: finished_with_failures, guard: last_report, actions: [record_success, summarise] }
+        - { actions: [record_success] }
+      device_failed:
+        - { to: halted, guard: too_many_failures, actions: [record_failure, summarise] }
+        - { to: finished_with_failures, guard: last_report, actions: [record_failure, summarise] }
+        - { actions: [record_failure] }
+      deadline: { to: timed_out, actions: [summarise] }
+      abort: { to: halted, actions: [summarise] }
+
+  halted:
+    on:
+      acknowledge: closed
+
+  succeeded: { final: true }
+  finished_with_failures: { final: true }
+  timed_out: { final: true }
+  closed: { final: true }
