@@ -503,7 +503,7 @@ campaign (`tests/examples/test_examples.py` checks both).
 
 [`order.yaml`](../machines/order/order.yaml) · [`hooks.py`](../machines/order/hooks.py)
 
-The example from the [design](../DESIGN.md#module-system): an order is drafted,
+The example from the [design](../DESIGN.md#what-changed-from-the-first-design): an order is drafted,
 submitted, approved or rejected, and expires after 48 hours; fulfilment runs
 payment and shipping in parallel and completes when both are done.
 

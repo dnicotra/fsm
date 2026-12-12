@@ -213,7 +213,7 @@ gone after a restart.
 
 ## Towards several nodes
 
-This version runs on one node. The [design](../DESIGN.md#path-to-distribution)
+This version runs on one node. The [design](../DESIGN.md#what-changed-from-the-first-design)
 keeps the invariants that make distribution a matter of swapping adapters: one
 writer per instance enforced by revision checks, a pure step, every side
 effect through the outbox, instances reached only by id, and idempotency keys

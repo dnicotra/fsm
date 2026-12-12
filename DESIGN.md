@@ -1,349 +1,520 @@
-# Modular FSM server architecture
+# Modular FSM architecture: nodes of state machines
 
-Dec 12, 2026
+Dec 12, 2026. Revised after building the first version; [what changed](#what-changed-from-the-first-design) is listed at the end.
 
 ## Goals and non-goals
 
-The server is a single Python asyncio process that hosts many finite-state-machine instances. Every external dependency sits behind an interface, so a distributed version can replace them later without changes to the engine or the machine modules.
+The system is built from **nodes**. A node is a logical unit, run as one
+Python asyncio process, that contains **sub-machines** (statechart instances)
+and talks to other nodes only through **events**. Nodes share nothing: each
+has its own store, its own timers and its own outbox. A system scales by
+adding nodes, and is made modular by giving each node a declared interface.
 
 **Goals**
 
-- Host many machine types and many instances of each, addressed by instance id.
-- Define each machine as a declarative YAML spec plus optional Python hooks for guards and actions.
-- Process events with run-to-completion semantics: one event at a time per instance, many instances in parallel.
-- Keep each instance as an append-only event log, rebuilt by replay, with durable timers, idempotent event handling and side effects delivered at least once.
-- Expose an HTTP and WebSocket API for creating instances, sending events, querying state and subscribing to transitions.
-- Keep the transition logic a pure function, so it can be tested without the server and replayed.
-- Support hierarchical (nested) and parallel states with statechart semantics.
+- Define machines and nodes in plain Python: a machine is a statechart with
+  Python guards and actions; a node type declares its sub-machines and its
+  public interface (the events it accepts).
+- Process each node's events one at a time, to completion, across all its
+  sub-machines, and commit all their changes in one transaction.
+- Let nodes exchange events through a pluggable transport (HTTP first), with
+  at-least-once delivery and idempotent receipt, so each event takes effect
+  once even across crashes and retries.
+- Keep durable state per node: the current state of every sub-machine, an
+  append-only history, durable timers, and side effects delivered at least
+  once after commit.
+- Keep the transition logic pure, so a machine or a whole node can be tested
+  without a server, and several nodes can be tested together in one process.
+- Support hierarchical and parallel states with statechart semantics.
+- Connect to hardware: effect adapters drive devices, and adapters that listen
+  to devices feed events into their node.
 
 **Non-goals for v1**
 
-- Running on several nodes. The design keeps this possible but v1 does not ship it.
-- A visual editor or admin UI.
+- Several processes sharing one store, or one node spread over several
+  processes. A node is one process with one store.
+- Transparent location: a machine addresses another node by its node id, not
+  just by a sub-machine id.
+- High availability of a single node (replication, failover). A node recovers
+  by restarting from its store.
+- Authentication between nodes; v1 assumes a private network.
+- YAML or any other spec format; a visual editor.
 
 ## Core concepts
 
-The engine is one pure step function: given the active state configuration, the context and an event, it returns the next configuration, the next context and a list of effects. Everything else in the server exists to feed that function and carry out its effects.
-
-```latex
-\mathrm{step}(s, c, e) \rightarrow (s', c', [\mathit{effects}])
+```text
+system ──── node "hub" ─────────── node "garage-7" ──────── node "garage-8" ...
+            ├─ campaign "rollout"   ├─ door                  ├─ door
+            └─ campaign "beta"      └─ light                 └─ light
+                    │                      ▲
+                    └──── event "update" ──┘   (transport, at least once, idempotent)
 ```
 
 | Concept | What it is | Key fields |
 | --- | --- | --- |
-| Machine definition | Compiled, immutable form of a spec plus its hooks | type, version, state tree, transitions |
-| State | A node in the state tree: atomic, compound, parallel or final | name, parent, children, initial child, entry and exit actions |
-| Configuration | The set of active states: each active leaf plus all its ancestors | one active leaf per region of every active parallel state |
-| Instance | One running machine | id, type, version, configuration, context, revision |
-| Context | JSON-serialisable data the instance carries | validated against an optional JSON Schema |
-| Event | A named input to one instance | name, payload, instance id, idempotency key, timestamp |
-| Transition | Source state + event to target state; may sit on any ancestor | guard, actions, declared order |
-| Guard | Pure predicate on context and event | returns bool |
-| Action | Pure function on context and event | returns new context and effects |
-| Effect | A request for I/O, carried out after commit | send event, start or cancel timer, notify, call adapter |
+| Machine | an immutable statechart definition with its hooks | name, version, state tree, transitions, initial context |
+| Sub-machine | one instance of a machine inside a node | id, machine, configuration, context, timers, revision |
+| Node type | Python definition of a logical unit | name, machines, static sub-machines, interface (accepted events and their routes), emitted events |
+| Node | a running node type: one process, one store | node id, node type, peers |
+| Interface | the events a node accepts from outside, and where each is routed | event name → sub-machine(s), or a key in the payload |
+| Event | a named input | name, payload, source node, idempotency key, correlation id, timestamp |
+| Local event | an event one sub-machine sends to another in the same node | processed in the same node step |
+| Node event | an event sent to another node's interface | delivered through the outbox and the transport |
+| Effect | a request for I/O, carried out after commit | send to a node, call an adapter, notify |
+| Node step | processing one event to completion across a node's sub-machines | pure: node state + event → node state' + effects |
 
-**Step semantics**
+## Machines
 
-1. For each active leaf, search the leaf and then its ancestors for the first transition that matches the event and whose guard returns true. Inner states win over outer ones.
-2. If nothing matches anywhere, reject the event, or ignore it, per machine policy.
-3. Keep at most one transition per parallel region. If two selected transitions would exit the same state, keep the one found first in document order.
-4. For each transition, find the least common compound ancestor of source and target. Every active state below it is exited; the target, its ancestors below it and their initial children down to the leaves are entered, including every region of a parallel state.
-5. Run exit actions innermost first, then transition actions in document order, then entry actions outermost first. Each action sees the context left by the one before.
-6. When a compound state's final child becomes active, raise the internal event `done.state.<name>`. A parallel state raises it once every region has reached a final state.
-7. Process internal events to completion before the next external event. Then return the new configuration, the context and all effects; the revision increases by one.
-
-Guards and actions never do I/O themselves. They return effects, and the runtime executes them only after the new state is committed. This rule makes steps deterministic, replayable and safe to retry.
-
-## Module system
-
-A machine module is a folder with a YAML spec and an optional Python hooks file. The spec holds the structure; the hooks hold the logic that YAML cannot express.
-
-**Spec (`machines/order/order.yaml`)**
-
-```yaml
-machine: order
-version: 4
-initial: open
-context_schema: order.schema.json
-hooks: hooks            # Python module next to the spec
-on_unhandled: reject    # or: ignore
-
-states:
-  open:                           # compound state
-    initial: draft
-    on:
-      cancel: { to: cancelled }   # applies to every child of open
-    states:
-      draft:
-        on:
-          submit: { to: submitted, guard: has_items, actions: [stamp_submitted] }
-      submitted:
-        after: { 48h: expire }    # durable timer, fires event 'expire'
-        on:
-          approve: { to: fulfilment }
-          reject:  { to: rejected }
-          expire:  { to: expired }
-
-  fulfilment:                     # parallel state: both regions run at once
-    type: parallel
-    on:
-      done.state.fulfilment: { to: completed, actions: [notify_customer] }
-    states:
-      payment:
-        initial: pending
-        states:
-          pending: { on: { paid: { to: settled } } }
-          settled: { final: true }
-      shipping:
-        initial: packing
-        states:
-          packing:    { on: { shipped: { to: in_transit } } }
-          in_transit: { on: { delivered: { to: delivered } } }
-          delivered:  { final: true }
-
-  completed: { final: true }
-  rejected:  { final: true }
-  cancelled: { final: true }
-  expired:   { final: true }
-```
-
-A state with `states` is compound and must name its `initial` child. `type: parallel` makes each child a region, and all regions are active at once. A transition on a parent, like `cancel` on `open`, applies to every descendant unless a deeper state handles the event first. State names are unique in a machine, so targets use the bare name. The semantics follow SCXML, without history states for now.
-
-**Hooks (`machines/order/hooks.py`)**
+A machine is a statechart built in Python. Guards and actions are plain
+functions; targets are state names, checked when the machine is built.
 
 ```python
-from fsm import guard, action, Effect
+# garage/machines.py
+from fsm import Effect, Machine, On, State
 
-@guard
-def has_items(ctx, event) -> bool:
-    return len(ctx.get("items", [])) > 0
 
-@action
-def stamp_submitted(ctx, event):
-    return ctx | {"submitted_at": event.ts}, []
+def motor(command):
+    return Effect.call("garage", {"motor": command})
 
-@action
-def notify_customer(ctx, event):
-    return ctx, [Effect.notify("order.completed", {"id": ctx["id"]})]
+
+def motor_up(ctx, event):
+    return ctx, [motor("up")]
+
+
+def motor_down(ctx, event):
+    return ctx, [motor("down")]
+
+
+def motor_stop(ctx, event):
+    return ctx, [motor("stop")]
+
+
+def count_reversal(ctx, event):
+    return ctx | {"reversals": ctx["reversals"] + 1}, [Effect.send("light", "flash")]
+
+
+door = Machine(
+    "door",
+    version=2,
+    initial="closed",
+    context={"reversals": 0},
+    states=[
+        State("closed", on={"button": "opening"}),
+        State("opening", entry=[motor_up], exit=[motor_stop], after={"20s": "travel_timeout"},
+              on={"open_limit": "open", "button": "stopped", "travel_timeout": "fault"}),
+        State("open", after={"5m": "auto_close"}, on={"button": "closing", "auto_close": "closing"}),
+        State("closing", entry=[motor_down], exit=[motor_stop], after={"20s": "travel_timeout"},
+              on={"closed_limit": "closed",
+                  "obstruction": On("opening", actions=[count_reversal]),
+                  "button": "opening",
+                  "travel_timeout": "fault"}),
+        State("stopped", on={"button": "closing"}),
+        State("fault", on={"reset": "stopped"}),
+    ],
+)
 ```
 
-**Loading and the registry**
+- `State(name, states=[...], initial=..., parallel=False, final=False, on={...}, after={...}, entry=[...], exit=[...])`.
+- `on` maps an event to a target, an `On(target, guard=..., actions=[...])`, or a
+  list of them tried in order; `On(actions=[...])` without a target is
+  targetless.
+- `after` maps a delay (`"20s"`, `"5m"`, `"1h30m"`) to the event the timer
+  sends.
+- A guard is `guard(ctx, event) -> bool`. An action is
+  `action(ctx, event) -> (ctx, [effects])`.
+- `validate` (optional) is a callable that raises if a context is invalid; it
+  runs after every step.
 
-- The registry discovers modules from a machines directory and from installed packages that declare an `fsm.machines` entry point.
-- Each spec is parsed into Pydantic models, its hooks are imported, and the pair is compiled into an immutable `MachineDefinition`.
-- Definitions are keyed by (type, version). Several versions of one machine can be loaded at once.
+Building a machine checks it: unknown targets, compound states without an
+initial child, parallel regions that are not compound, final states with
+transitions, unreachable states, dead ends (non-final leaves with no way out),
+timers whose event no state handles, and `done.state.<name>` handlers naming
+no compound state. A machine that fails these checks cannot be built, so a
+node that uses it cannot start.
 
-**Validation at load time**
+**Hooks must be pure**: no I/O, no clock (use `event.ts`), no randomness, no
+global state. They return effects instead of acting, which keeps steps
+deterministic and safe to retry, and keeps machines testable without a server.
 
-- Every state is reachable from the initial state, and final states have no outgoing transitions or children.
-- State names are unique within a machine, and every transition target names an existing state.
-- Every compound state names an initial child, and every region of a parallel state is a compound state.
-- Every guard and action named in YAML exists in the hooks module with the right signature.
-- Every `after` timer fires an event that the state, or one of its ancestors, handles.
-- Context schema and initial context agree.
-- A module that fails validation is refused; the previously loaded version keeps serving.
+### Step semantics
 
-**Versioning**
+The engine's machine step is unchanged from the first version and follows
+SCXML without history states:
 
-- An instance stays pinned to the version it was created with. New instances use the latest version.
-- A hooks module may define `migrate_from_<n>(configuration, ctx)` to move live instances forward explicitly.
-- Reloading adds a new version beside the old one, so a reload never changes a running instance mid-flight.
+1. For each active leaf, search the leaf and then its ancestors for the first
+   transition that matches the event and whose guard returns true. Inner states
+   win over outer ones.
+2. If nothing matches, the event is not handled by this sub-machine.
+3. Keep at most one transition per parallel region: if two selected
+   transitions would exit the same state, keep the one found first in document
+   order.
+4. For each transition, find the least common compound ancestor of source and
+   target. Every active state below it is exited; the target, its ancestors
+   below it and their initial children down to the leaves are entered,
+   including every region of a parallel state.
+5. Run exit actions innermost first, then transition actions in document order,
+   then entry actions outermost first. Each action sees the context left by
+   the one before.
+6. Entering a final child of a compound state raises `done.state.<parent>`; a
+   parallel state raises `done.state.<name>` once every region is final.
+7. Process internal events to completion. Entering a state with `after` starts
+   its timers; exiting it cancels them. A fired timer whose state was left in
+   the meantime is ignored.
 
-## Runtime architecture
+## Nodes
 
-Each live instance is an actor: one asyncio task with its own bounded mailbox. The actor runs the engine step, commits the result, and only then lets the dispatcher carry out effects.
+A node type puts machines together and declares what the outside world may
+send it.
+
+```python
+# garage/node.py
+from fsm import Node
+
+from .machines import door, light
+
+garage = Node(
+    "garage",
+    sub_machines={"door": door, "light": light},   # fixed sub-machines, created when the node first starts
+    accepts={                                     # the interface: event -> where it goes
+        "button": ["door", "light"],              # to both, in this order, in one step
+        "open_limit": "door",
+        "closed_limit": "door",
+        "obstruction": "door",
+        "reset": "door",
+    },
+    emits={"garage.fault"},                      # node events it may send
+)
+```
+
+A node that holds many instances of a machine lists the machines it may
+instantiate, routes by a key in the payload, and creates sub-machines on
+demand:
+
+```python
+# orders/node.py
+from fsm import Node, by_key, create
+
+order_service = Node(
+    "order_service",
+    machines=[order],
+    accepts={
+        "place_order": create("order", key="order_id"),   # new sub-machine with id payload["order_id"]
+        "submit": by_key("order_id"),
+        "cancel": by_key("order_id"),
+    },
+)
+```
+
+Sub-machines are private: outsiders reach them only through the interface. An
+event the interface does not declare is refused (`unknown_event`).
+
+### Node step
+
+One node step processes one event to completion:
+
+1. **Route** the event through the interface (or, for timer events, adapter
+   input and local events, straight to the named sub-machine).
+2. **Step** each target sub-machine with the machine step.
+3. **Local events**: `Effect.send(sub_machine, event, payload)` from any action
+   queues an event for another sub-machine of the same node. Local events are
+   processed in the same node step, in the order they were sent, until none
+   are left (bounded: at most 100 sub-machine steps per node step).
+4. **Commit** every changed sub-machine, the history record, the inbound
+   event's idempotency key, the outbox entries and the timer rows in **one
+   transaction**.
+5. **Acknowledge** the sender, then carry out the outbox and publish
+   notifications.
+
+Atomicity: if any hook raises or any context fails validation anywhere in the
+step, nothing is committed and the event is refused (`hook_error`,
+`context_invalid`). A local event that its sub-machine does not handle is
+dropped, like an internal event in SCXML. An external event that no target
+handles is refused (`no_transition`, `guards_failed`), unless the node's
+policy is to ignore unhandled events.
+
+The node step is a pure function of the node's state and the event, so a node
+can be unit-tested exactly like a machine:
+
+```python
+result = node_step(garage, state, Event("button"))
+assert result.state["door"].configuration == {"opening"}
+assert CallAdapter("garage", {"motor": "up"}) in result.effects
+```
+
+### Effects
+
+| Effect | Goes to | Delivery |
+| --- | --- | --- |
+| `Effect.send(sub_machine, event, payload)` | a sub-machine of the same node | in the same node step, atomic |
+| `Effect.send_to_node(node, event, payload)` | another node's interface | outbox, at least once, idempotent at the receiver |
+| `Effect.reply(event, payload)` | the node that sent the current event | same as `send_to_node` |
+| `Effect.call(adapter, payload)` | an effect adapter (hardware, email, HTTP...) | outbox, at least once, with an idempotency key |
+| `Effect.notify(topic, payload)` | subscribers (WebSocket, in-process) | best effort, after commit |
+
+Timers are not effects: entering and exiting states changes the sub-machine's
+timers, which are committed with its state.
+
+## Between nodes
+
+```mermaid
+sequenceDiagram
+  participant C as campaign (node "hub")
+  participant HO as hub outbox
+  participant D as node "garage-7"
+  C->>HO: send_to_node("garage-7", "update", {...}) committed with the hub's step
+  HO->>D: POST /events, Idempotency-Key: hub@1042#35;0
+  D->>D: node step, commit (key stored)
+  D-->>HO: 200 committed
+  HO->>HO: delete the outbox row
+  Note over D: ...later...
+  D->>C: reply("device_updated") via garage-7's outbox, same way back
+```
+
+- **Addresses.** A node has an id (`hub`, `garage-7`). Each node has a
+  directory of its peers: node id → transport address. A machine names the
+  destination node; usually the id comes from its context or from the event's
+  source (`Effect.reply`).
+- **At least once, then once.** Node events are written to the sender's outbox
+  in the step's transaction and delivered after commit, retried with backoff
+  until acknowledged. Each carries a stable idempotency key
+  (`<node>@<seq>#<index>`); the receiver stores the keys it has committed and
+  answers a repeat with the original result. So a node event takes effect
+  exactly once, even when it is delivered twice.
+- **Order.** Events from one node to another arrive in the order they were
+  committed: the outbox delivers to each destination one at a time. Different
+  destinations are served concurrently, so a slow node only delays events
+  meant for it.
+- **Acknowledged after commit.** A receiver answers only once the event is
+  committed (or refused). Nothing is acknowledged that a crash could lose, so
+  no durable inbox is needed: the sender's outbox is the queue.
+- **Backpressure.** Each node has a bounded queue of events waiting for their
+  step; when it is full, it answers `429` and the sender retries later.
+- **Refusals.** If the receiver refuses an event (`unknown_event`,
+  `no_transition`, ...), retrying will not help: the item moves to the
+  sender's dead letters and the sending sub-machine receives the local event
+  `fsm.delivery_failed` with the reason, so a machine can react to a partner
+  that refused it. The same happens when a destination stays unreachable for
+  longer than the delivery deadline (configurable, a day by default).
+- **Correlation.** Every event carries a correlation id, inherited by the
+  events and effects it causes, across nodes. Logs and history are tagged with
+  it, so one workflow can be followed through every node.
+
+**Transport interface.** Delivery and receipt go through a small interface,
+so HTTP can later be joined by MQTT (devices behind NAT) or NATS without
+changing machines:
+
+```python
+class Transport(Protocol):
+    async def deliver(self, address: str, event: Event) -> Outcome: ...   # committed | duplicate | refused | retry
+    async def serve(self, inbox: Callable[[Event], Awaitable[Outcome]]) -> None: ...
+```
+
+v1 ships two: **HTTP** (`POST /events` on each node; the peer directory maps
+node ids to URLs) and **local** (nodes in one process, for tests and
+single-process deployments).
+
+## Node runtime
 
 ```mermaid
 flowchart TD
-  API["HTTP / WS API<br/>create, send, query; streams transitions"] -->|events| Router
-  Timers["Timer service<br/>fires due timers as events"] --> Router
-  Router["Router<br/>finds or starts the actor for the instance id"] -->|route| Actor
-  Actor["Instance actor<br/>bounded mailbox, one event at a time"] -->|step| Engine["Engine step<br/>pure: new configuration, context, effects"]
-  Engine -->|result| Actor
-  Registry["Module registry<br/>YAML specs + hooks, validated"] -->|definitions| Engine
-  Actor -->|append| Store["Event store (SQLite)<br/>one transaction: log record, outbox, idempotency key"]
-  Store -->|outbox| Dispatcher["Effect dispatcher<br/>drains outbox after commit, at least once"]
-  Dispatcher -->|notify| Bus["Event bus<br/>in-process; Kafka or NATS later"]
-  Dispatcher -->|call| Adapters["Effect adapters<br/>HTTP, email, outside systems"]
-  Dispatcher -->|start or cancel timers| Timers
-  Bus -->|to WS subscribers| API
+  T["Transport inbox<br/>POST /events"] --> Q
+  A["Adapters<br/>hardware input"] --> Q
+  TS["Timer service<br/>due timer rows"] --> Q
+  Q["Node queue<br/>bounded, one event at a time"] --> S["Node step (pure)<br/>route, sub-machine steps, local events"]
+  S --> DB[("SQLite<br/>sub-machine state, history, idempotency key,<br/>outbox, timers: one transaction")]
+  DB --> ACK["Acknowledge the sender"]
+  DB --> D["Dispatcher<br/>outbox, per destination"]
+  DB --> P["Subscribers<br/>best effort"]
+  D --> N["Other nodes<br/>via the transport"]
+  D --> X["Effect adapters"]
 ```
 
-Events enter from the API or the timer service, pass through one actor at a time, and leave as effects only after the store commit.
+- **Queue.** Events from the transport, adapters and timers wait in one
+  bounded queue and are processed one at a time. No per-instance actors or
+  locks are needed: the node is the unit of concurrency.
+- **Timers.** Running timers are part of each sub-machine's state and are
+  written to a `timers` table in the same transaction. The timer service sleeps
+  until the earliest due row and queues its event; the step that consumes the
+  timer removes the row. A timer fired twice after a crash is dropped by its
+  idempotency key; a timer whose state was left is ignored.
+- **Dispatcher.** Carries out outbox items after commit: node events through
+  the transport, adapter calls through the adapter. Items for one destination
+  go in order; destinations are served concurrently. Each call has a timeout;
+  failures retry with exponential backoff; items past the delivery deadline go
+  to dead letters.
+- **Adapters.** An effect adapter has `async call(payload, *, idempotency_key)`
+  and optionally `start(node)` and `stop()`. An adapter that listens to
+  hardware sends events into the node with `await node.send(event, payload)`,
+  through the interface, or to a named sub-machine.
+- **Startup.** Open the store, build the node type, reconcile versions (below),
+  create missing static sub-machines, rebuild the timer heap, start adapters,
+  the dispatcher and the transport.
+- **Shutdown.** Stop accepting events, let the queue drain, stop the
+  dispatcher and adapters, close the store. Undelivered outbox items and
+  pending timers stay in the store.
 
-**Event path**
+### Versions
 
-1. The API or the timer service hands an event to the router.
-2. The router finds the live actor for the instance id, or starts one and rebuilds the instance from its latest snapshot plus the log after it.
-3. The actor takes the event from its `asyncio.Queue`, checks the idempotency key, and runs the engine step.
-4. The actor appends the log record, outbox entries and the idempotency key in one transaction. On a revision conflict it reloads and retries once.
-5. A caller that asked to wait gets the new configuration once the commit succeeds; every other caller already has its 202 and event id.
-6. The dispatcher drains the outbox: notifications to the bus, timers to the timer table, calls to adapters, and events for other instances back through the router. Failed items retry with backoff.
+Each node runs one version of each machine: the one in its code. On startup,
+every stored sub-machine whose version differs is checked against the new
+definition:
 
-**Concurrency and supervision**
+- if all its active states still exist, it moves to the new version, and its
+  timers are reconciled (kept if their state still declares them, cancelled
+  otherwise, started for timed states without one);
+- otherwise the machine's `migrate(configuration, context)` function, if it
+  has one, maps it to the new states (returning leaves is enough);
+- otherwise the node refuses to start and lists the sub-machines it cannot
+  place, so a deploy never leaves an instance in a state that does not exist.
 
-- An instance never runs two steps at once; different instances run concurrently.
-- Actors are evicted after a configurable idle time, with an LRU cap on the number of live actors.
-- Hooks run on the event loop, so they must be fast. Slow or blocking work belongs in an effect adapter.
-- Each subsystem runs under its own `asyncio.TaskGroup`. A crashed actor restarts from stored state.
-- A hook that raises rejects the event and leaves the state unchanged.
+Moved contexts are validated against the new machine too.
 
-**Timers**
+The history keeps the version of every change. Because current state is
+stored, not rebuilt, changing a hook never makes old history unreadable.
 
-- Entering a state with an `after` clause writes a timer row with its due time; leaving that state or any of its ancestors cancels it.
-- The timer service keeps a heap of the next due timers, rebuilt from the table at startup.
-- A fired timer uses its timer id as the idempotency key, so firing twice after a crash does no harm.
+### Storage
 
-**Backpressure**
+One SQLite file per node, in WAL mode, used with the standard `sqlite3`
+module (each transaction is small and local, so it runs on the event loop
+without a worker thread).
 
-- A full mailbox returns `429` to the caller instead of queueing without limit.
-- Outbox lag and timer lag are exported as metrics, so a slow adapter is visible before it backs up the system.
+| Table | Holds |
+| --- | --- |
+| `sub_machines` | id, machine, version, configuration, context, timers, revision: the current state |
+| `history` | seq, time, event (with source and correlation id), and for each changed sub-machine its new revision, configuration, context and the transitions taken |
+| `received` | idempotency keys of committed inbound events, with their outcome, kept for a retention period (7 days by default) |
+| `outbox` | destination, effect, idempotency key, attempts, next attempt, created at |
+| `dead_letters` | outbox items that were refused or expired, with the reason |
+| `timers` | timer id, sub-machine, event, due at |
 
-## Pluggable ports
-
-The engine and runtime depend only on six interfaces, defined as `typing.Protocol` classes. v1 ships single-node adapters; distributed adapters slot in behind the same interfaces.
-
-| Port | Responsibility | v1 adapter | Later adapter |
-| --- | --- | --- | --- |
-| `EventStore` | Append to each instance's event log; load by snapshot plus replay; outbox and dedup key in the same transaction | SQLite in WAL mode via aiosqlite | PostgreSQL, EventStoreDB, or a log per shard |
-| `EventBus` | Publish transition notifications; deliver inbound events | In-process asyncio pub/sub | NATS JetStream, Kafka or Redis Streams |
-| `TimerStore` | Persist timers and return the ones due | SQLite table plus an in-memory heap | Shared table with per-shard leases |
-| `Placement` | Decide which worker owns an instance | Local dictionary | Consistent-hash ring or lease table |
-| `Clock` | Current time | System clock | System clock; a fake clock in tests |
-| `EffectAdapter` | Carry out effects that call outside systems (HTTP, email) | One adapter per effect kind | Unchanged |
-
-The store is the most important port. Its append takes the expected revision and fails on mismatch, which gives optimistic concurrency now and fencing later.
-
-```python
-class EventStore(Protocol):
-    async def load(self, instance_id: str) -> tuple[Snapshot | None, list[LogRecord]]: ...
-    async def append(
-        self,
-        instance_id: str,
-        records: list[LogRecord],        # event, machine version, transitions
-        expected_revision: int,
-        outbox: list[Effect],
-        dedup_key: str | None,
-    ) -> AppendResult: ...               # Appended | Conflict | Duplicate
-    async def save_snapshot(self, snapshot: Snapshot) -> None: ...
-    def read_log(self, instance_id: str, after: int = 0) -> AsyncIterator[LogRecord]: ...
-    async def pending_outbox(self, limit: int) -> list[OutboxItem]: ...
-    async def ack_outbox(self, ids: list[int]) -> None: ...
-```
-
-**Event sourcing**
-
-- The log, not a state table, is the source of truth. Each accepted event is appended as one record: revision, event, machine version and the transitions it caused.
-- A snapshot of configuration and context is written every N records (configurable) and when an actor is evicted. Loading reads the latest snapshot and replays the records after it.
-- Replay runs the same pure step with the pinned machine version, so hooks must be deterministic: no clock, randomness or I/O. Time comes from `event.ts`.
-- Snapshots are a cache. Deleting them all is safe, because every instance can be rebuilt from its log.
-- Rejected events are not appended; they show only in the event status.
-- A version migration appends a migration record, so the log still replays from the first event.
-- Any instance can be rebuilt as it was at any revision, which gives an audit trail and time-travel debugging.
-
-Adapters are chosen in one config file, so swapping SQLite for PostgreSQL changes no code outside the adapter.
+- The history is the audit trail; any sub-machine can be shown as it was after
+  any step, by lookup rather than replay.
+- `seq` is the node's commit counter. Every commit states the `seq` it expects,
+  so a second writer would fail instead of overwriting. v1 never has one; the
+  check keeps a shared-store design possible later.
+- Values are stored as JSON with key order preserved.
 
 ## External API
 
-The API is HTTP plus one WebSocket endpoint, served by Starlette on uvicorn. Sending an event returns `202 Accepted` with an event id as soon as the event is queued. With `?wait=true` the call waits for the commit and returns the new configuration instead. Callers follow async results on `/subscribe` or with `GET /events/{event_id}`.
+Each node serves HTTP on its own address:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/machines` | List loaded machine types and versions |
-| `GET` | `/machines/{type}/{version}` | Spec, plus the graph as Mermaid for documentation |
-| `POST` | `/machines/{type}/instances` | Create an instance with an optional id and initial context |
-| `GET` | `/instances/{id}` | Active configuration, context, revision and the events allowed now |
-| `POST` | `/instances/{id}/events` | Send an event: name, payload, idempotency key; returns 202 and an event id |
-| `GET` | `/events/{event_id}` | Status of a sent event: queued, committed or rejected, with the resulting revision |
-| `GET` | `/instances/{id}/history` | Past events and transitions from the log, newest first |
-| `GET` | `/instances/{id}/at/{revision}` | The instance rebuilt as it was at that revision |
-| `WS` | `/subscribe` | Stream transitions, filtered by instance id or machine type |
-| `POST` | `/admin/reload` | Load new module versions |
-| `GET` | `/healthz`, `/metrics` | Liveness and Prometheus metrics |
+| `POST` | `/events` | the inbox: `{name, payload}` with `Idempotency-Key`, `X-Source-Node` and `X-Correlation-Id` headers; answers after commit with the outcome |
+| `GET` | `/sub-machines` | sub-machines with their configuration and context |
+| `GET` | `/sub-machines/{id}` | one sub-machine, its allowed events and timers |
+| `GET` | `/sub-machines/{id}/history` | its changes, newest first |
+| `GET` | `/interface` | the events the node accepts and emits, and a Mermaid diagram of each machine |
+| `WS` | `/subscribe` | notifications and transition notices, best effort |
+| `GET` | `/healthz`, `/metrics` | liveness; counters for events, refusals, outbox depth and age per destination, dead letters, timer lag |
 
-**Errors**
+Outcomes of `POST /events`: `200` committed (or a repeated key: the original
+outcome); `404 unknown_event`; `409 no_transition`; `422 guards_failed`,
+`hook_error`, `context_invalid`; `429` queue full; `503` shutting down.
 
-- `404`: unknown instance or machine.
-- `409`: no transition for this event in the current state, or a revision conflict.
-- `422`: payload fails validation, or every matching guard returned false.
-- `429`: the instance's mailbox is full (backpressure).
-- A repeated idempotency key returns the original result with `200`, not an error.
-- Without `?wait=true`, a `409` or `422` outcome is reported in the event status and on `/subscribe`, not in the 202 response.
+A node is started from Python:
 
-## Path to distribution
+```python
+# run_garage.py
+from fsm import serve
 
-Distribution becomes a matter of swapping adapters because v1 already keeps five invariants. Breaking any of them in v1 would make the later move a rewrite.
+from garage.node import garage
+from garage.hardware import GpioGarage
 
-**Invariants v1 must keep**
-
-1. One writer per instance at a time, enforced by the mailbox and by the revision check on commit.
-2. Transition logic is pure, so any node can run any step and get the same result.
-3. Every side effect goes through the transactional outbox, never directly from a hook.
-4. Instances are reached only by id, never by in-memory reference.
-5. Every event carries an idempotency key, so redelivery is harmless.
-
-**Steps, in order**
-
-1. **Shared store.** Replace SQLite with PostgreSQL. Several nodes can then run, each owning a subset of instances.
-2. **Ownership.** `Placement` becomes a lease table or a consistent-hash ring keyed by instance id. The lease epoch is written with each commit as a fencing token, so a node that lost its lease cannot overwrite state.
-3. **Routing.** A node that receives an event for an instance it does not own forwards it to the owner. A simpler alternative is a Kafka or NATS stream partitioned by instance id: each node consumes its partitions and so owns those instances.
-4. **Timers and outbox.** Both are partitioned the same way, so each node fires only its own timers and drains only its own outbox.
-5. **Cross-instance events.** Effects that send events to other instances go through the bus instead of the local router.
-6. **High availability.** Rely on PostgreSQL replication first. Raft per shard is only worth it if the database becomes the bottleneck.
-
-Nothing in the module format or the API changes across these steps.
-
-## Observability, testing and layout
-
-**Observability**
-
-- Structured JSON logs, each line tagged with instance id, machine type, event name and revision.
-- One OpenTelemetry span per event, from API receipt through commit to effect dispatch.
-- Prometheus metrics: events per second, step latency, mailbox depth, rejected events, outbox lag, timer lag, active actors.
-
-**Testing**
-
-- Machine authors unit-test their module with the pure step function alone, with no server running.
-- Property tests with Hypothesis send random event sequences and check invariants: no stuck non-final states, one active leaf per active region, context always valid.
-- A spec linter runs the load-time validation in CI. A replay check rebuilds stored instances from their logs and compares them with their snapshots.
-- Integration tests run the full runtime on in-memory adapters and a fake clock, so a 48-hour timer fires instantly.
-
-**Project layout**
-
-```text
-fsm-server/
-  fsm/
-    core/        definition.py  engine.py  effects.py
-    modules/     loader.py  registry.py  validate.py  spec_models.py
-    runtime/     actor.py  router.py  timers.py  dispatcher.py
-    ports/       store.py  bus.py  timers.py  placement.py  clock.py
-    adapters/    sqlite_store.py  memory_bus.py  local_placement.py
-    api/         http.py  ws.py
-    config.py    main.py
-  machines/
-    order/       order.yaml  hooks.py  order.schema.json
-  tests/
-  pyproject.toml
+serve(
+    garage,
+    node_id="garage-7",
+    database="/var/lib/fsm/garage-7.db",
+    adapters={"garage": GpioGarage(motor_pins=(17, 27), limit_pins=(22, 23))},
+    peers={"hub": "http://hub.local:8000"},
+    port=8000,
+)
 ```
 
-Dependencies: Python 3.12 or later, Pydantic, Starlette, uvicorn, aiosqlite, PyYAML, opentelemetry-sdk, prometheus-client, Hypothesis for tests.
+## Scaling and modularity
 
-## Open questions and next steps
+- **Scale out by nodes.** Nodes share nothing, so N nodes give N times the
+  throughput, and a node's failure affects only its own sub-machines; events
+  for it wait in their senders' outboxes.
+- **A node is sequential.** Its throughput is bounded by one step plus one
+  SQLite commit at a time: about 1 700 events per second measured on the first
+  version, before batching commits. A logical unit that needs more is split
+  into several nodes, each owning a share of the keys. v1 addresses such nodes
+  explicitly; a directory entry that maps a node group to members by key hash
+  is the planned extension.
+- **Interfaces are contracts.** A node type's `accepts` and `emits` are its
+  public interface. Inside, sub-machines can be added, changed and versioned
+  freely; across nodes, adding an accepted event is safe, while removing or
+  renaming one needs its senders updated first.
+- **Topology for hardware.** Typically one node per site or device (a garage,
+  a crossing, a building's heating), close to its hardware, plus coordinator
+  nodes (a firmware campaign, a fleet dashboard) that talk to them by events.
+  A site keeps working when the network is down; events to and from it wait in
+  outboxes.
 
-**Open questions**
+## Testing and observability
 
-- Are history states (shallow or deep) needed? v1 leaves them out; adding them changes only how a compound state is re-entered.
-- How often should snapshots be written: every N records, or by elapsed time?
-- What scale is expected, in live instances and events per second? It decides whether SQLite is enough for v1.
+- **Unit:** `step(machine, state, event)` and `node_step(node_type, state, event)`
+  are pure; tests need no server, store or event loop.
+- **Integration:** `fsm.testing` runs several nodes in one process with the
+  local transport, an in-memory SQLite store each, simulated adapters and a
+  fake clock, so a fleet of nodes, their timers and their retries can be
+  tested in milliseconds.
+- **Properties:** Hypothesis drives random event sequences through machines,
+  nodes and small clusters, checking that configurations stay valid, contexts
+  validate, nothing gets stuck, timers belong to active states, refusals
+  change nothing, steps are deterministic, and every node event is applied
+  exactly once despite duplicated and reordered delivery attempts.
+- **Logs:** structured JSON lines tagged with node, sub-machine, event, seq and
+  correlation id. **Metrics:** the counters on `/metrics`. Tracing through the
+  correlation id; OpenTelemetry can be added at the transport later.
 
-**Next steps**
+## Project layout
 
-- [x] Core: `MachineDefinition`, the statechart step function and effect types, with unit tests
-- [x] Modules: spec models, loader, validation and the example `order` machine
-- [x] Runtime: actors, router, timer service and outbox dispatcher on in-memory adapters
-- [x] SQLite event store adapter: append-only log, snapshots, revision checks and the outbox table
-- [x] HTTP and WebSocket API
-- [x] Metrics, tracing and the property-test suite
+```text
+fsm/
+  core/       machine.py (Machine, State, On, validation)  engine.py (machine step)
+              node.py (Node, routing, node step)  effects.py  diagram.py
+  runtime/    node.py (queue, commit, timers, dispatcher, startup, versions)
+              store.py (SQLite)  transport.py (interface, HTTP, local)  api.py
+  testing.py  fake clock, local cluster, simulated adapters
+  __init__.py  Machine, State, On, Node, by_key, create, Effect, Event, serve
+examples/     hardware nodes: garage, crossing, heating, vending, firmware hub and devices
+tests/
+```
 
-All six steps are implemented. Decisions made along the way, and what is not
-done, are in [docs/design-notes.md](docs/design-notes.md).
+Dependencies: Python 3.12+, Starlette and uvicorn (HTTP API and transport),
+httpx (HTTP transport client), Hypothesis for tests.
+
+## What changed from the first design
+
+| First design | Now | Why |
+| --- | --- | --- |
+| one server hosting all instances, distribution later | nodes: logical units that each run as a process and talk by events | modularity and scale-out without a shared store |
+| YAML specs plus hooks referenced by name | Python machines and node types | hooks are Python anyway; names were unchecked strings; two dependencies and a loader removed |
+| an actor and mailbox per instance | one queue per node; the node step is atomic across sub-machines | simpler, and sub-machines of a unit change together |
+| state rebuilt by replaying the log | current state stored; history kept for audit | a changed hook can no longer make instances unloadable; no snapshots or replay checks |
+| instances pinned to their version, several versions loaded, live migration | one version per node; reconciled at startup | long-lived device instances must run new logic after a deploy |
+| timers as effects, a separate timer table and an in-memory heap | timers in the sub-machine's state, written in the same commit | one source of truth, no cross-component callbacks |
+| `202 Accepted` before commit; an in-memory status table | acknowledge after commit | an acknowledged event is never lost |
+| notifications through the at-least-once outbox | best effort after commit | subscribers drop messages anyway; halves outbox writes |
+| one sequential dispatcher, no timeouts, retries forever | per destination order, concurrent destinations, timeouts, dead letters, `fsm.delivery_failed` | one bad destination must not stall the rest |
+| ports for store, bus, timers, placement, clock, adapters; memory and SQLite stores | concrete SQLite store via `sqlite3`; transport and clock interfaces only | the interfaces that vary are the transport and, for tests, the clock |
+| OpenTelemetry, 13 metrics, TOML config, CLIs | correlation ids, JSON logs, a few counters, `serve(...)` in Python | proportionate to v1 |
+
+## Open questions
+
+- How should a node group (one logical unit split by key over several nodes)
+  be addressed and rebalanced?
+- Which authentication between nodes: a shared token per directory, or mutual
+  TLS at the transport?
+- Should history be pruned, or archived, after a retention period?
+
+## Next steps
+
+- [ ] Core: Python `Machine`, `State`, `On` with build-time validation; keep the engine; node types, routing and the pure node step with local events; delete the YAML modules
+- [ ] Store: SQLite via `sqlite3` with current state, history, received keys, outbox, dead letters and timers; delete the memory store, snapshots and replay
+- [ ] Node runtime: queue, commit, timer service, per-destination dispatcher with timeouts and dead letters, startup with version reconciliation; delete actors, router, status tracker, observer and OpenTelemetry
+- [ ] Transport: interface, HTTP and local implementations, peer directory, idempotent inbox, `fsm.delivery_failed`
+- [ ] API and `serve(...)`; delete the TOML config and CLIs
+- [ ] `fsm.testing` cluster harness; port the examples to nodes (garage, crossing, heating, vending, firmware hub with device nodes); property tests across nodes; rewrite the docs

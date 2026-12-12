@@ -56,7 +56,7 @@ next start.
 Run exactly one server per database file. Two servers on one file would not
 corrupt it (every append checks the revision) but would fight over instances
 and both run the timers. Several nodes are the next step in the
-[design](../DESIGN.md#path-to-distribution), not this version.
+[design](../DESIGN.md#what-changed-from-the-first-design), not this version.
 
 On a device such as a Raspberry Pi, the same unit works; give the `fsm` user
 access to the hardware (the `gpio` or `dialout` group), and keep the database
