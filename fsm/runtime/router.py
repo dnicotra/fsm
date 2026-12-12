@@ -15,8 +15,9 @@ from typing import Any
 from fsm.core import Event, MachineDefinition
 from fsm.ports import Placement
 
-from .actor import ActorDeps, Create, Deliver, InstanceActor, copy_context
+from .actor import ActorDeps, Create, Deliver, InstanceActor, Migrate, copy_context
 from .errors import CreateRejected, InstanceExists, MailboxFull, ShuttingDown, UnknownInstance
+from .migration import MigrationError
 from .status import INSTANCE_EXISTS, EventState, EventStatus
 
 Spawn = Callable[[Coroutine[Any, Any, None]], asyncio.Task[None]]
@@ -73,6 +74,18 @@ class Router:
             raise CreateRejected(status.reason or status.state.value, status.detail)
         return status
 
+    async def migrate(self, instance_id: str, to_version: int, ts: float) -> EventStatus:
+        """Move an instance to ``to_version`` and wait for the result."""
+        actor = await self._accepting_actor(instance_id)
+        if not actor.exists:
+            raise UnknownInstance(instance_id)
+        event = Event("fsm.migrate", {"to_version": to_version}, instance_id, ts=ts)
+        event_id = self._enqueue(actor, lambda event_id: Migrate(event_id, event, to_version), event.name)
+        status = await self.deps.tracker.wait(event_id)
+        if status.state is EventState.REJECTED:
+            raise MigrationError(status.reason or "rejected", status.detail or "")
+        return status
+
     async def actor(self, instance_id: str) -> InstanceActor:
         """The loaded actor for ``instance_id``, started if needed."""
         if self._closed:
@@ -99,7 +112,7 @@ class Router:
             if actor.accepting:
                 return actor
 
-    def _enqueue(self, actor: InstanceActor, make: Callable[[str], Deliver | Create], name: str) -> str:
+    def _enqueue(self, actor: InstanceActor, make: Callable[[str], Deliver | Create | Migrate], name: str) -> str:
         if actor.queue.qsize() >= self.deps.config.mailbox_size:
             raise MailboxFull(actor.instance_id)
         event_id = new_event_id()

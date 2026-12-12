@@ -31,6 +31,8 @@ from .engine import (
     Status,
     StepResult,
     allowed_events,
+    complete_configuration,
+    migrate_state,
     start,
     step,
 )
@@ -64,7 +66,9 @@ __all__ = [
     "action",
     "allowed_events",
     "build_definition",
+    "complete_configuration",
     "guard",
+    "migrate_state",
     "parse_duration",
     "start",
     "step",

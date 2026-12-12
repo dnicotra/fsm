@@ -22,10 +22,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from fsm.config import RuntimeConfig
-from fsm.core import Event, InstanceState, MachineDefinition, Notify, StepResult, start, step
-from fsm.ports import TRANSITION_TOPIC, Appended, Conflict, Duplicate, EventStore, LogRecord, Snapshot
+from fsm.core import Event, InstanceState, MachineDefinition, Notify, StepResult, migrate_state, start, step
+from fsm.ports import TRANSITION_TOPIC, Appended, Conflict, Duplicate, EventStore, LogRecord, Migration, Snapshot
 
 from .errors import ReplayError
+from .migration import MigrationError, migration_path, run_hooks
 from .status import CONFLICT, ERROR, INSTANCE_EXISTS, EventState, EventStatus, EventTracker
 
 if TYPE_CHECKING:
@@ -48,12 +49,19 @@ class Create:
     context: Mapping[str, Any]
 
 
+@dataclass(frozen=True)
+class Migrate:
+    event_id: str
+    event: Event
+    to_version: int
+
+
 class _Stop:
     pass
 
 
 STOP = _Stop()
-Message = Deliver | Create | _Stop
+Message = Deliver | Create | Migrate | _Stop
 
 
 @dataclass
@@ -79,6 +87,10 @@ def rebuild(
     for record in records:
         if definition is None or (definition.type, definition.version) != (record.machine_type, record.machine_version):
             definition = registry.get(record.machine_type, record.machine_version)
+        if record.migration is not None:
+            m = record.migration
+            state = InstanceState(m.configuration, m.context, record.revision, m.timers)
+            continue
         if record.revision == 1:
             result = start(definition, record.event, record.initial_context)
         elif state is None:
@@ -221,11 +233,51 @@ class InstanceActor:
 
     # Messages --------------------------------------------------------------------------------
 
-    async def _handle(self, message: Deliver | Create) -> None:
+    async def _handle(self, message: Deliver | Create | Migrate) -> None:
         if isinstance(message, Create):
             await self._create(message)
+        elif isinstance(message, Migrate):
+            await self._migrate(message)
         else:
             await self._deliver(message)
+
+    async def _migrate(self, message: Migrate) -> None:
+        if self.state is None or self.definition is None:
+            self._finish(message, EventState.REJECTED, reason="unknown_instance", detail=self.instance_id)
+            return
+        source = self.definition
+        try:
+            path = migration_path(self.deps.registry, source.type, source.version, message.to_version)
+            if not path:
+                self._finish(message, EventState.IGNORED, reason="same_version", revision=self.state.revision,
+                             detail=f"already at v{source.version}")
+                return
+            configuration, context = run_hooks(path, source.version, self.state.configuration, self.state.context)
+        except MigrationError as exc:
+            self._finish(message, EventState.REJECTED, reason=exc.reason, detail=exc.detail)
+            return
+        target = path[-1]
+        result = migrate_state(target, self.state, configuration, context, message.event)
+        if not result.committed:
+            self._finish(message, EventState.REJECTED, reason=result.reason, detail=result.detail)
+            return
+        new = result.state
+        record = LogRecord(
+            self.instance_id, new.revision, message.event_id, message.event, target.type, target.version, (),
+            migration=Migration(source.version, new.configuration, new.context, new.timers),
+        )
+        notice = transition_notice(self.instance_id, target, message.event_id, message.event, result)
+        appended = await self.deps.store.append(
+            self.instance_id, [record], self.state.revision, [*result.effects, notice], None
+        )
+        if not isinstance(appended, Appended):
+            await self._load()
+            self._finish(message, EventState.REJECTED, reason=CONFLICT, detail="the instance changed while migrating")
+            return
+        self.definition, self.state = target, new
+        self.deps.on_commit()
+        self._finish(message, EventState.COMMITTED, revision=new.revision)
+        await self._save_snapshot()  # a snapshot pins the new version for loading
 
     async def _create(self, message: Create) -> None:
         if self.exists:
@@ -305,7 +357,7 @@ class InstanceActor:
 
     # Outcomes --------------------------------------------------------------------------------
 
-    def _finish(self, message: Deliver | Create, state: EventState | str, **fields: Any) -> None:
+    def _finish(self, message: Deliver | Create | Migrate, state: EventState | str, **fields: Any) -> None:
         reason = fields.pop("reason", None)
         self.deps.tracker.record(
             EventStatus(
@@ -330,14 +382,14 @@ class InstanceActor:
             self.deps.on_timer_outcome(event.timer_id, done)
 
     def _fail(self, message: Message, exc: Exception) -> None:
-        if isinstance(message, (Deliver, Create)):
+        if isinstance(message, (Deliver, Create, Migrate)):
             self._finish(message, EventState.FAILED, reason=ERROR, detail=f"{type(exc).__name__}: {exc}")
             self._timer_outcome(message.event, done=False)
 
     def _fail_queued(self, detail: str) -> None:
         while not self.queue.empty():
             message = self.queue.get_nowait()
-            if isinstance(message, (Deliver, Create)):
+            if isinstance(message, (Deliver, Create, Migrate)):
                 self._finish(message, EventState.FAILED, reason=ERROR, detail=detail)
                 self._timer_outcome(message.event, done=False)
 

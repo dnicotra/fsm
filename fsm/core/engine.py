@@ -85,6 +85,7 @@ class Reason(StrEnum):
     CONTEXT_INVALID = "context_invalid"  # the resulting context failed validation
     STALE_TIMER = "stale_timer"  # a timer fired after its state was exited
     TOO_MANY_MICROSTEPS = "too_many_microsteps"  # internal events did not settle
+    INVALID_CONFIGURATION = "invalid_configuration"  # a migration produced impossible states
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,97 @@ def step(
 ) -> StepResult:
     """Process one external event to completion."""
     return _Macrostep(definition, state, event, max_microsteps).run_event()
+
+
+def complete_configuration(definition: MachineDefinition, states: Iterable[str]) -> frozenset[str]:
+    """The full configuration implied by ``states``: their ancestors, plus default entry
+    wherever a compound state has no active child or a parallel state lacks a region.
+
+    Raises ``ValueError`` for unknown states or a compound state with two active children.
+    """
+    active: set[str] = set()
+    for name in states:
+        if name == ROOT or name not in definition.states:
+            raise ValueError(f"unknown state {name!r}")
+        active.add(name)
+        active.update(a for a in definition.states[name].ancestors if a != ROOT)
+    pending = [ROOT, *active]
+    while pending:
+        node = definition.states[pending.pop()]
+        if node.kind is StateKind.COMPOUND:
+            children = [c for c in node.children if c in active]
+            if len(children) > 1:
+                where = "the machine" if node.name == ROOT else repr(node.name)
+                raise ValueError(f"{where} would have several active children: {', '.join(sorted(children))}")
+            if not children:
+                assert node.initial is not None
+                pending.extend(_default_entry(definition, node.initial, active))
+        elif node.kind is StateKind.PARALLEL:
+            for region in node.children:
+                if region not in active:
+                    pending.extend(_default_entry(definition, region, active))
+    return frozenset(active)
+
+
+def _default_entry(definition: MachineDefinition, name: str, active: set[str]) -> list[str]:
+    added = [name]
+    active.add(name)
+    node = definition.states[name]
+    if node.kind is StateKind.COMPOUND:
+        assert node.initial is not None
+        added += _default_entry(definition, node.initial, active)
+    elif node.kind is StateKind.PARALLEL:
+        for region in node.children:
+            added += _default_entry(definition, region, active)
+    return added
+
+
+def migrate_state(
+    definition: MachineDefinition,
+    state: InstanceState,
+    configuration: Iterable[str],
+    context: Mapping[str, Any],
+    event: Event,
+) -> StepResult:
+    """Move an instance onto ``definition`` with the configuration and context a migration hook chose.
+
+    Timers whose state is still active and still declares their event keep
+    running; the others are cancelled. Active states with ``after`` clauses that
+    have no running timer for an event start one, as if just entered.
+    """
+    try:
+        config = complete_configuration(definition, configuration)
+    except ValueError as exc:
+        return StepResult(Status.REJECTED, state, reason=Reason.INVALID_CONFIGURATION, detail=str(exc))
+    ctx = copy.deepcopy(dict(context))
+    if definition.validate_context is not None:
+        try:
+            definition.validate_context(ctx)
+        except Exception as exc:  # noqa: BLE001
+            return StepResult(Status.REJECTED, state, reason=Reason.CONTEXT_INVALID, detail=f"{type(exc).__name__}: {exc}")
+
+    revision = state.revision + 1
+    effects: list[Effect] = []
+    kept: list[ActiveTimer] = []
+    for timer in state.timers:
+        node = definition.states.get(timer.state)
+        if timer.state in config and node is not None and any(a.event == timer.event for a in node.after):
+            kept.append(timer)
+        else:
+            effects.append(CancelTimer(timer.timer_id, event.instance_id))
+    started: list[ActiveTimer] = []
+    seq = 0
+    for name in sorted(config, key=lambda s: definition.states[s].order):
+        for after in definition.states[name].after:
+            if any(t.state == name and t.event == after.event for t in kept):
+                continue
+            seq += 1
+            timer_id = f"{event.instance_id}:{name}:{after.label}:{revision}.{seq}"
+            timer = ActiveTimer(timer_id, name, after.event, event.ts + after.delay)
+            started.append(timer)
+            effects.append(StartTimer(timer_id, event.instance_id, after.event, timer.due_at, name))
+    new_state = InstanceState(config, ctx, revision, tuple(kept + started))
+    return StepResult(Status.COMMITTED, new_state, tuple(effects))
 
 
 def allowed_events(definition: MachineDefinition, configuration: Iterable[str]) -> frozenset[str]:

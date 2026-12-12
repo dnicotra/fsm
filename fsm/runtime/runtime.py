@@ -168,6 +168,15 @@ class Runtime:
             raise UnknownInstance(instance_id)
         return InstanceView.of(instance_id, actor.definition, actor.state)
 
+    async def migrate(self, instance_id: str, version: int | None = None) -> InstanceView:
+        """Move a live instance to ``version`` (default: the latest) with its migration hooks."""
+        actor = await self.router.actor(instance_id)
+        if actor.definition is None:
+            raise UnknownInstance(instance_id)
+        target = self.registry.get(actor.definition.type, version).version  # UnknownMachine if not loaded
+        await self.router.migrate(instance_id, target, self.clock.now())
+        return await self.get(instance_id)
+
     def event_status(self, event_id: str) -> EventStatus | None:
         return self.tracker.get(event_id)
 

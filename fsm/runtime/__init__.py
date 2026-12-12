@@ -11,6 +11,7 @@ from .errors import (
     UnknownInstance,
     UnknownRevision,
 )
+from .migration import MigrationError
 from .router import Router
 from .runtime import InstanceView, Runtime
 from .status import EventState, EventStatus, EventTracker
@@ -26,6 +27,7 @@ __all__ = [
     "InstanceExists",
     "InstanceView",
     "MailboxFull",
+    "MigrationError",
     "ReplayError",
     "Router",
     "Runtime",
