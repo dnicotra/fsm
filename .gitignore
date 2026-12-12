@@ -8,3 +8,4 @@ build/
 *.db
 *.db-wal
 *.db-shm
+.hypothesis/

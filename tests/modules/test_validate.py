@@ -16,20 +16,25 @@ def machine(states, initial=None, **kw):
                             states=states, **kw)
 
 
+def problems(d):
+    """Problems other than dead ends; most machines here are too small to avoid them."""
+    return [p for p in validate_definition(d) if "dead end" not in p]
+
+
 def test_order_machine_is_valid():
     d = order_machine()
-    assert validate_definition(d) == []
+    assert problems(d) == []
     assert reachable_states(d) == set(d.states) - {"#root"}
 
 
 def test_unreachable_states_are_reported():
     d = machine([S("a", on={"go": "b"}), S("b"), S("island", on={"go": "a"})])
-    assert validate_definition(d) == ["state 'island' is unreachable from the initial state"]
+    assert problems(d) == ["state 'island' is unreachable from the initial state"]
 
 
 def test_non_initial_children_need_a_transition():
     d = machine([S("p", initial="x", states=[S("x"), S("y")])])
-    assert validate_definition(d) == ["state 'y' is unreachable from the initial state"]
+    assert problems(d) == ["state 'y' is unreachable from the initial state"]
 
 
 def test_targeting_a_parent_reaches_its_initial_child():
@@ -39,7 +44,7 @@ def test_targeting_a_parent_reaches_its_initial_child():
         S("start", on={"to_y": "y"}),
         S("p", initial="x", states=[S("x"), S("y", on={"back": "p"})]),
     ])
-    assert validate_definition(d) == []
+    assert problems(d) == []
 
 
 def test_targeting_inside_a_parallel_state_reaches_the_other_regions():
@@ -51,16 +56,29 @@ def test_targeting_inside_a_parallel_state_reaches_the_other_regions():
         ]),
     ])
     assert reachable_states(d) == {"start", "par", "r1", "r1a", "r2", "r2b"}
-    assert validate_definition(d) == ["state 'r2a' is unreachable from the initial state"]
+    assert problems(d) == ["state 'r2a' is unreachable from the initial state"]
+
+
+def test_dead_ends_are_reported():
+    d = machine([S("a", on={"go": "b"}), S("b"), S("c", final=True)], )
+    assert "state 'b' is a dead end: it is not final, and no event leaves it" in validate_definition(d)
+
+
+def test_a_transition_on_an_ancestor_is_a_way_out():
+    d = machine([
+        S("p", initial="x", on={"leave": "done"}, states=[S("x")]),
+        S("done", final=True),
+    ])
+    assert validate_definition(d) == []
 
 
 def test_timer_events_must_be_handled_by_the_state_or_an_ancestor():
     d = machine([
         S("p", initial="a", on={"tick": "p"}, states=[S("a", after={"1s": "tick"})]),
     ])
-    assert validate_definition(d) == []
+    assert problems(d) == []
     d = machine([S("a", after={"1s": "tock", "2s": "tick"}, on={"tick": "a"})])
-    assert validate_definition(d) == [
+    assert problems(d) == [
         "state 'a': timer 1s sends 'tock', which neither the state nor its ancestors handle"
     ]
 
@@ -71,7 +89,7 @@ def test_done_events_must_name_compound_or_parallel_states():
           states=[S("f", final=True)]),
         S("z"),
     ])
-    assert validate_definition(d) == [
+    assert problems(d) == [
         "state 'p' handles 'done.state.pp', but 'pp' is not a compound or parallel state",
         "state 'p' handles 'done.state.f', but 'f' is not a compound or parallel state",
     ]
@@ -79,7 +97,7 @@ def test_done_events_must_name_compound_or_parallel_states():
 
 def test_migrations_must_come_from_older_versions():
     d = machine([S("a")], version=2, migrations={1: lambda c, x: (c, x), 2: lambda c, x: (c, x)})
-    assert validate_definition(d) == ["migrate_from_2: migrations must start from an older version than 2"]
+    assert problems(d) == ["migrate_from_2: migrations must start from an older version than 2"]
 
 
 def test_initial_context_is_checked_against_the_validator():
@@ -88,8 +106,8 @@ def test_initial_context_is_checked_against_the_validator():
             raise ValueError("id is required")
 
     d = machine([S("a")], validate_context=validate)
-    assert validate_definition(d) == ["initial_context does not match context_schema: id is required"]
-    assert validate_definition(machine([S("a")], validate_context=validate, initial_context={"id": 1})) == []
+    assert problems(d) == ["initial_context does not match context_schema: id is required"]
+    assert problems(machine([S("a")], validate_context=validate, initial_context={"id": 1})) == []
 
 
 # fsm-lint ---------------------------------------------------------------------------------------

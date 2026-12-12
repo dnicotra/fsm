@@ -8,9 +8,9 @@ The checks are split by where the information is:
 - The loader: spec shape, hooks named in YAML exist in the hooks module with
   the right decorator and signature, the context schema is valid.
 - ``validate_definition`` (here), on the compiled tree: every state is
-  reachable, every timer's event is handled, ``done.state.<name>`` names a
-  compound or parallel state, migrations target older versions, and the
-  initial context matches the schema.
+  reachable, no non-final state is a dead end, every timer's event is
+  handled, ``done.state.<name>`` names a compound or parallel state,
+  migrations target older versions, and the initial context matches the schema.
 
 Run ``fsm-lint machines/`` (or ``python -m fsm.modules machines/``) in CI.
 """
@@ -28,6 +28,7 @@ def validate_definition(definition: MachineDefinition) -> list[str]:
     """Every problem with a compiled definition; empty if it may be served."""
     return [
         *_unreachable_states(definition),
+        *_dead_ends(definition),
         *_unhandled_timers(definition),
         *_done_events(definition),
         *_migrations(definition),
@@ -82,6 +83,17 @@ def _unreachable_states(d: MachineDefinition) -> list[str]:
     reached = reachable_states(d)
     names = sorted((n for n in d.states if n != ROOT and n not in reached), key=lambda n: d.states[n].order)
     return [f"state {name!r} is unreachable from the initial state" for name in names]
+
+
+def _dead_ends(d: MachineDefinition) -> list[str]:
+    """Leaves that are not final, where neither the leaf nor an ancestor handles any event."""
+    problems = []
+    for name, node in sorted(d.states.items(), key=lambda item: item[1].order):
+        if node.kind is not StateKind.ATOMIC:
+            continue
+        if not any(d.states[s].transitions for s in (name, *node.ancestors[:-1])):
+            problems.append(f"state {name!r} is a dead end: it is not final, and no event leaves it")
+    return problems
 
 
 def _unhandled_timers(d: MachineDefinition) -> list[str]:
