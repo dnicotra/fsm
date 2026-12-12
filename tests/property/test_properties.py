@@ -67,7 +67,7 @@ def run_sequence(definition, context, actions, ts=1000.0):
         return None, []
     state = result.state
     committed = [("start", context)]
-    for i, act in enumerate(actions):
+    for act in actions:
         ts += 60.0
         if act[0] == "timer":
             if not state.timers:
