@@ -131,6 +131,8 @@ class MachineDefinition:
     initial_context: Mapping[str, Any] = field(default_factory=dict)
     #: Raises if a context is invalid; built from the JSON Schema by the loader.
     validate_context: Callable[[Mapping[str, Any]], None] | None = field(default=None, compare=False)
+    #: ``migrate_from_<n>(configuration, ctx) -> (configuration, ctx)`` hooks, keyed by n.
+    migrations: Mapping[int, Callable[..., Any]] = field(default_factory=dict, compare=False)
 
     @property
     def root(self) -> StateNode:
@@ -222,6 +224,7 @@ def build_definition(
     on_unhandled: UnhandledPolicy = "reject",
     initial_context: Mapping[str, Any] | None = None,
     validate_context: Callable[[Mapping[str, Any]], None] | None = None,
+    migrations: Mapping[int, Callable[..., Any]] | None = None,
 ) -> MachineDefinition:
     """Compile a state tree into an immutable ``MachineDefinition``."""
     return _Builder(machine).build(
@@ -231,6 +234,7 @@ def build_definition(
         on_unhandled=on_unhandled,
         initial_context=dict(initial_context or {}),
         validate_context=validate_context,
+        migrations=dict(migrations or {}),
     )
 
 
@@ -251,6 +255,7 @@ class _Builder:
         on_unhandled: UnhandledPolicy,
         initial_context: dict[str, Any],
         validate_context: Callable[[Mapping[str, Any]], None] | None,
+        migrations: dict[int, Callable[..., Any]],
     ) -> MachineDefinition:
         if on_unhandled not in ("reject", "ignore"):
             self.problems.append(f"on_unhandled must be 'reject' or 'ignore', not {on_unhandled!r}")
@@ -309,6 +314,7 @@ class _Builder:
             on_unhandled=on_unhandled,
             initial_context=MappingProxyType(initial_context),
             validate_context=validate_context,
+            migrations=MappingProxyType(migrations),
         )
 
     def _collect(self, states: Sequence[StateDef], parent: str) -> None:

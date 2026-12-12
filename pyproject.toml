@@ -15,10 +15,14 @@ dependencies = [
     "pyyaml",
     "opentelemetry-sdk",
     "prometheus-client",
+    "jsonschema",
 ]
 
 [project.optional-dependencies]
 test = ["pytest", "hypothesis"]
+
+[project.scripts]
+fsm-lint = "fsm.modules.validate:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["fsm"]
