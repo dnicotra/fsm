@@ -19,10 +19,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "hypothesis"]
+test = ["pytest", "hypothesis", "httpx"]
 
 [project.scripts]
+fsm-server = "fsm.main:main"
 fsm-lint = "fsm.modules.validate:main"
+fsm-check = "fsm.runtime.check:main_exit"
 
 [tool.hatch.build.targets.wheel]
 packages = ["fsm"]

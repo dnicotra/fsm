@@ -20,6 +20,7 @@ from .definition import (
     guard,
     parse_duration,
 )
+from .diagram import to_mermaid
 from .effects import CallAdapter, CancelTimer, Effect, Notify, SendEvent, StartTimer
 from .engine import (
     START_EVENT,
@@ -72,4 +73,5 @@ __all__ = [
     "parse_duration",
     "start",
     "step",
+    "to_mermaid",
 ]

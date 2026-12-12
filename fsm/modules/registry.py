@@ -123,6 +123,12 @@ class Registry:
         """Every loaded type with its versions, oldest first."""
         return {t: self.versions(t) for t in sorted({t for t, _ in self._machines})}
 
+    def loaded(self, machine_type: str, version: int) -> LoadedMachine:
+        try:
+            return self._machines[(machine_type, version)]
+        except KeyError:
+            raise UnknownMachine(f"{machine_type} v{version}") from None
+
     def source(self, machine_type: str, version: int) -> Path:
         try:
             return self._machines[(machine_type, version)].source

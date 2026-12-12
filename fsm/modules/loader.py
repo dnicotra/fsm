@@ -72,6 +72,8 @@ class LoadedMachine:
     definition: MachineDefinition
     source: Path
     digest: str
+    #: The spec as loaded, normalised (shorthands expanded), or None for definitions built in code.
+    spec: Mapping[str, Any] | None = None
 
     @property
     def key(self) -> tuple[str, int]:
@@ -216,7 +218,7 @@ def compile_source(source: SpecSource) -> LoadedMachine:
     problems = validate_definition(definition)
     if problems:
         raise ModuleError(source.path, problems)
-    return LoadedMachine(definition, source.path, source.digest)
+    return LoadedMachine(definition, source.path, source.digest, spec.model_dump(mode="json", exclude_defaults=True))
 
 
 def _import_hooks(source: SpecSource) -> ModuleType:

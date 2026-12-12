@@ -14,3 +14,16 @@ class EffectAdapter(Protocol):
         after a crash or a failed acknowledgement.
         """
         ...
+
+
+class LifecycleAdapter(Protocol):
+    """Optional methods an adapter may add; the runtime calls them if present.
+
+    ``start`` runs once the runtime accepts events, so an adapter that listens
+    to hardware (a serial port, GPIO interrupts, an MQTT topic) can feed what it
+    hears back in with ``runtime.send``. ``stop`` runs first on shutdown.
+    """
+
+    async def start(self, runtime: Any) -> None: ...
+
+    async def stop(self) -> None: ...
