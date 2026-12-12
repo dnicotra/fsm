@@ -1,0 +1,54 @@
+# A heating thermostat: a temperature sensor reports `reading` events, a relay
+# switches the heater. A watchdog notices a sensor that stopped reporting.
+machine: thermostat
+version: 1
+initial: standby
+hooks: hooks
+context_schema: thermostat.schema.json
+initial_context: { setpoint: 20.0, hysteresis: 0.5, temperature: null, heater: false }
+
+states:
+  standby:
+    entry: [heater_off]
+    on:
+      turn_on: running
+      set_setpoint: { actions: [store_setpoint] }
+      reading: { actions: [store_reading] }
+
+  running:
+    type: parallel          # control and watchdog run side by side
+    on:
+      turn_off: standby
+      set_setpoint: { actions: [store_setpoint] }
+      sensor_lost: { to: fault, actions: [alarm_sensor_lost] }
+    states:
+      control:
+        initial: idle
+        states:
+          idle:
+            entry: [heater_off]
+            on:
+              reading:
+                - { to: heating, guard: too_cold, actions: [store_reading] }
+                - { actions: [store_reading] }
+          heating:
+            entry: [heater_on]
+            exit: [heater_off]       # whatever way we leave, the heater goes off
+            after: { 2h: heating_too_long }
+            on:
+              reading:
+                - { to: idle, guard: warm_enough, actions: [store_reading] }
+                - { actions: [store_reading] }
+              heating_too_long: { to: fault, actions: [alarm_heater] }
+      watchdog:
+        initial: fresh
+        states:
+          fresh:
+            after: { 5m: sensor_lost }
+            on:
+              reading: fresh         # re-entering restarts the 5 minute timer
+
+  fault:
+    entry: [heater_off]
+    on:
+      reset: standby

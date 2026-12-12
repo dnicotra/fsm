@@ -338,9 +338,12 @@ Dependencies: Python 3.12 or later, Pydantic, Starlette, uvicorn, aiosqlite, PyY
 
 **Next steps**
 
-- [ ] Core: `MachineDefinition`, the statechart step function and effect types, with unit tests
-- [ ] Modules: spec models, loader, validation and the example `order` machine
-- [ ] Runtime: actors, router, timer service and outbox dispatcher on in-memory adapters
-- [ ] SQLite event store adapter: append-only log, snapshots, revision checks and the outbox table
-- [ ] HTTP and WebSocket API
-- [ ] Metrics, tracing and the property-test suite
+- [x] Core: `MachineDefinition`, the statechart step function and effect types, with unit tests
+- [x] Modules: spec models, loader, validation and the example `order` machine
+- [x] Runtime: actors, router, timer service and outbox dispatcher on in-memory adapters
+- [x] SQLite event store adapter: append-only log, snapshots, revision checks and the outbox table
+- [x] HTTP and WebSocket API
+- [x] Metrics, tracing and the property-test suite
+
+All six steps are implemented. Decisions made along the way, and what is not
+done, are in [docs/design-notes.md](docs/design-notes.md).

@@ -1,0 +1,60 @@
+# A pedestrian crossing: lamps on GPIO outputs, a push button on a GPIO input,
+# and a lamp-current sensor that reports burnt-out lamps as `fault`.
+machine: traffic_light
+version: 1
+initial: controller
+hooks: hooks
+context_schema: traffic_light.schema.json
+initial_context: { cycles: 0, pedestrian_waiting: false }
+
+states:
+  controller:
+    initial: operating
+    on:
+      power_off: { to: powered_down, actions: [all_off] }   # from any state inside
+    states:
+      operating:
+        initial: red
+        on:
+          fault: { to: flashing, actions: [record_fault] }
+          maintenance: { to: maintenance, actions: [all_off] }
+          button: { actions: [remember_pedestrian] }       # red and yellow just remember
+        states:
+          red:
+            entry: [lamps_red]          # also turns WALK on if someone was waiting
+            exit: [walk_off]
+            after: { 20s: next }
+            on:
+              next: { to: green, actions: [count_cycle] }
+          green:
+            entry: [lamps_green]
+            after: { 7s: min_green, 30s: next }
+            on:
+              next: yellow
+              min_green: { to: yellow, guard: pedestrian_waiting }
+              button:                   # first passing guard wins
+                - { to: yellow, guard: min_green_served, actions: [remember_pedestrian] }
+                - { actions: [remember_pedestrian] }
+          yellow:
+            entry: [lamps_yellow]
+            after: { 4s: next }
+            on:
+              next: red
+      flashing:                         # fault mode: blink yellow until reset
+        initial: flash_on
+        on:
+          reset: operating
+        states:
+          flash_on:
+            entry: [flash_lamp_on]
+            after: { 1s: blink }
+            on: { blink: flash_off }
+          flash_off:
+            entry: [flash_lamp_off]
+            after: { 1s: blink }
+            on: { blink: flash_on }
+      maintenance:
+        on:
+          resume: operating
+  powered_down:
+    final: true

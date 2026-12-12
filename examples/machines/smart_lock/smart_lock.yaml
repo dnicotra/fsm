@@ -1,0 +1,35 @@
+# The getting-started tutorial machine: a keypad lock with a motorised bolt
+# and a door sensor. It locks itself again after 30 seconds, and three wrong
+# codes lock the keypad out for 5 minutes.
+machine: smart_lock
+version: 1
+initial: locked
+hooks: hooks
+context_schema: smart_lock.schema.json
+initial_context: { code: "1234", failures: 0, max_failures: 3 }
+
+states:
+  locked:
+    entry: [bolt_out]
+    on:
+      code_entered:
+        - { to: unlocked, guard: code_matches, actions: [reset_failures, beep_ok] }
+        - { to: lockout, guard: last_attempt, actions: [count_failure, alert_lockout] }
+        - { actions: [count_failure, beep_error] }
+
+  unlocked:
+    entry: [bolt_in]
+    after: { 30s: auto_lock }
+    on:
+      auto_lock: locked
+      lock: locked
+      door_opened: open
+
+  open:
+    on:
+      door_closed: unlocked    # re-entering unlocked restarts the 30 seconds
+
+  lockout:
+    after: { 5m: lockout_over }
+    on:
+      lockout_over: { to: locked, actions: [reset_failures] }

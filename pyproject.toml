@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fsm-server"
+version = "0.1.0"
+description = "Modular finite-state-machine server"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2",
+    "starlette",
+    "uvicorn",
+    "aiosqlite",
+    "pyyaml",
+    "opentelemetry-sdk",
+    "prometheus-client",
+    "jsonschema",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "hypothesis", "httpx"]
+
+[project.scripts]
+fsm-server = "fsm.main:main"
+fsm-lint = "fsm.modules.validate:main"
+fsm-check = "fsm.runtime.check:main_exit"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fsm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "E9", "B"]

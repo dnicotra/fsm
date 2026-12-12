@@ -1,0 +1,44 @@
+machine: order
+version: 4
+initial: open
+context_schema: order.schema.json
+hooks: hooks            # Python module next to the spec
+on_unhandled: reject    # or: ignore
+
+states:
+  open:                           # compound state
+    initial: draft
+    on:
+      cancel: { to: cancelled }   # applies to every child of open
+    states:
+      draft:
+        on:
+          submit: { to: submitted, guard: has_items, actions: [stamp_submitted] }
+      submitted:
+        after: { 48h: expire }    # durable timer, fires event 'expire'
+        on:
+          approve: { to: fulfilment }
+          reject:  { to: rejected }
+          expire:  { to: expired }
+
+  fulfilment:                     # parallel state: both regions run at once
+    type: parallel
+    on:
+      done.state.fulfilment: { to: completed, actions: [notify_customer] }
+    states:
+      payment:
+        initial: pending
+        states:
+          pending: { on: { paid: { to: settled } } }
+          settled: { final: true }
+      shipping:
+        initial: packing
+        states:
+          packing:    { on: { shipped: { to: in_transit } } }
+          in_transit: { on: { delivered: { to: delivered } } }
+          delivered:  { final: true }
+
+  completed: { final: true }
+  rejected:  { final: true }
+  cancelled: { final: true }
+  expired:   { final: true }

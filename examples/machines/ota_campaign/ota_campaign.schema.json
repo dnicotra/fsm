@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OTA campaign context",
+  "type": "object",
+  "properties": {
+    "firmware": { "type": ["string", "null"] },
+    "url": { "type": ["string", "null"] },
+    "devices": { "type": "array", "items": { "type": "string" } },
+    "pending": { "type": "array", "items": { "type": "string" } },
+    "updated": { "type": "array", "items": { "type": "string" } },
+    "failed": { "type": "array", "items": { "type": "string" } },
+    "max_failure_ratio": { "type": "number", "minimum": 0, "maximum": 1 }
+  },
+  "required": ["devices", "pending", "updated", "failed", "max_failure_ratio"]
+}
