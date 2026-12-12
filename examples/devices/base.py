@@ -27,7 +27,6 @@ class Device:
     # Lifecycle, called by the runtime ---------------------------------------------------------
 
     async def start(self, runtime: Any) -> None:
-        # One device may be registered under several adapter names; start once.
         self.runtime = runtime
 
     async def stop(self) -> None:

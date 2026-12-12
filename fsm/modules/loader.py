@@ -60,7 +60,7 @@ class SpecSource:
     spec: MachineSpec
     hooks_path: Path | None
     schema_path: Path | None
-    digest: str  # sha256 over the spec, hooks and schema files
+    digest: str  # what the machine is: normalised spec, hooks code and schema (see _digest)
 
     @property
     def key(self) -> tuple[str, int]:
@@ -130,10 +130,21 @@ def read_source(path: Path) -> SpecSource:
     if problems:
         raise ModuleError(path, problems)
 
-    digest = hashlib.sha256(raw)
+    return SpecSource(path, spec, hooks_path, schema_path, _digest(spec, hooks_path, schema_path))
+
+
+def _digest(spec: MachineSpec, hooks_path: Path | None, schema_path: Path | None) -> str:
+    """A fingerprint of what the machine is, not of how its files are named or commented.
+
+    It covers the normalised spec (without the names of the hooks and schema
+    files) and the contents of those files, so copying ``order.yaml`` to
+    ``order.v4.yaml`` with its hooks renamed to ``hooks_v4.py`` is still the same v4.
+    """
+    shape = spec.model_dump(mode="json", exclude={"hooks", "context_schema"})
+    digest = hashlib.sha256(json.dumps(shape, sort_keys=True).encode())
     for extra in (hooks_path, schema_path):
         digest.update(b"\0" + (extra.read_bytes() if extra else b""))
-    return SpecSource(path, spec, hooks_path, schema_path, digest.hexdigest())
+    return digest.hexdigest()
 
 
 class _SpecLoader(yaml.SafeLoader):

@@ -66,7 +66,8 @@ class Router:
         actor = await self._accepting_actor(instance_id)
         if actor.exists:
             raise InstanceExists(instance_id)
-        initial = copy_context(definition.initial_context if context is None else context)
+        # The given keys override the machine's initial_context; the rest keep their defaults.
+        initial = copy_context({**definition.initial_context, **(context or {})})
         event = Event("fsm.start", {}, instance_id, ts=ts)
         event_id = self._enqueue(actor, lambda event_id: Create(event_id, event, definition, initial), event.name)
         status = await self.deps.tracker.wait(event_id)

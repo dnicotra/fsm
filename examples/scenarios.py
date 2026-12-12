@@ -9,8 +9,43 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .devices import FirmwareFleet, GarageDoorHardware, RoomSimulator, TrafficLightHardware, VendingHardware
+from .devices import (
+    FirmwareFleet,
+    GarageDoorHardware,
+    RoomSimulator,
+    SmartLockHardware,
+    TrafficLightHardware,
+    VendingHardware,
+)
 from .story import Story
+
+
+async def smart_lock(say: Callable[[str], None] = print) -> dict:
+    hw = SmartLockHardware("front-door")
+    async with Story({"lock": hw}, say) as s:
+        await s.runtime.create("smart_lock", instance_id="front-door")
+        await s.settle()
+        s.tell(f"installed: {await s.states('front-door')}, bolt {hw.bolt}")
+        await hw.type_code("1234")
+        await s.settle()
+        s.tell(f"code 1234: {await s.states('front-door')}, bolt {hw.bolt}, beeps {hw.beeps}")
+        await hw.open_door()
+        await s.wait(60)
+        s.tell(f"door held open for a minute: {await s.states('front-door')} (no auto-lock while open)")
+        await hw.close_door()
+        await s.wait(30)
+        s.tell(f"closed, 30 s later: {await s.states('front-door')}, bolt {hw.bolt}")
+        for code in ("0000", "1111", "2222"):
+            await hw.type_code(code)
+        await s.settle()
+        s.tell(f"three wrong codes: {await s.states('front-door')}, beeps {hw.beeps[-3:]}")
+        late = await hw.type_code("1234")
+        s.tell(f"the right code during lockout is refused: {late.reason}")
+        await s.wait(5 * 60)
+        s.tell(f"5 minutes later: {await s.states('front-door')}")
+        view = await s.runtime.get("front-door")
+        return {"states": await s.states("front-door"), "bolt": hw.bolt, "beeps": hw.beeps,
+                "failures": view.context["failures"], "late": late.reason, "notifications": s.notifications}
 
 
 async def traffic_light(say: Callable[[str], None] = print) -> dict:
@@ -193,6 +228,7 @@ async def ota_rollout(say: Callable[[str], None] = print, *, max_failure_ratio: 
 
 
 ALL = {
+    "smart_lock": smart_lock,
     "traffic_light": traffic_light,
     "thermostat": thermostat,
     "garage_door": garage_door,

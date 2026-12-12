@@ -14,6 +14,10 @@ database = "examples.db"
 [observability]
 metrics = true
 
+[adapters.lock]
+factory = "examples.devices:SmartLockHardware"
+instance_id = "front-door"
+
 [adapters.gpio]
 factory = "examples.devices:TrafficLightHardware"
 instance_id = "crossing-1"

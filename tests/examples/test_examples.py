@@ -15,6 +15,14 @@ from ..property.test_properties import replay, run_sequence
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "machines"
 
 
+async def test_smart_lock_unlocks_auto_locks_and_locks_out():
+    result = await scenarios.smart_lock(lambda line: None)
+    assert result["states"] == ["locked"] and result["bolt"] == "out"
+    assert result["beeps"] == ["ok", "error", "error", "alarm"]
+    assert result["late"] == "no_transition" and result["failures"] == 0
+    assert [n[1] for n in result["notifications"]] == ["smart_lock.lockout"]
+
+
 async def test_traffic_light_serves_the_pedestrian_and_fails_safe():
     lines = []
     result = await scenarios.traffic_light(lines.append)

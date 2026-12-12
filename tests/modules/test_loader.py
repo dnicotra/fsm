@@ -197,6 +197,13 @@ def test_digest_covers_spec_hooks_and_schema(tmp_path):
     assert len({first, second, third}) == 3
 
 
+def test_digest_ignores_file_names_and_comments(tmp_path):
+    first = read_source(write_module(tmp_path / "a", "lamp", LAMP_SPEC, LAMP_HOOKS)).digest
+    renamed = write_module(tmp_path / "b", "lamp", "# kept for old instances\n" + LAMP_SPEC.replace(
+        "hooks: hooks", "hooks: hooks_v1"), spec_file="lamp.v1.yaml", files={"hooks_v1.py": LAMP_HOOKS})
+    assert read_source(renamed).digest == first
+
+
 def test_find_spec_files(tmp_path):
     a = write_module(tmp_path, "a", LAMP_SPEC)
     a_old = write_module(tmp_path, "a", LAMP_SPEC, spec_file="a.v0.yml")

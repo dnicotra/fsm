@@ -130,7 +130,8 @@ class Runtime:
             timer_group = await stack.enter_async_context(asyncio.TaskGroup())
             timer_task = timer_group.create_task(self.timers.run(), name="fsm-timers")
             stack.callback(timer_task.cancel)
-            for adapter in self.dispatcher.adapters.values():
+            unique = {id(a): a for a in self.dispatcher.adapters.values()}.values()  # one object, several names
+            for adapter in unique:
                 if hasattr(adapter, "start"):
                     await adapter.start(self)
                 if hasattr(adapter, "stop"):
@@ -237,11 +238,11 @@ class Runtime:
         take part by defining ``idle() -> bool``.
         """
         async with asyncio.timeout(timeout):
-            quiet = 0
+            quiet, busy = 0, False
             while quiet < 3:
-                await asyncio.sleep(0)
+                # Spinning would starve threads the work depends on (aiosqlite's
+                # worker needs the GIL), so back off while anything is busy.
+                await asyncio.sleep(0.002 if busy else 0)
                 adapters_idle = all(a.idle() for a in self.dispatcher.adapters.values() if hasattr(a, "idle"))
-                if adapters_idle and self.router.idle() and self.timers.idle() and await self.dispatcher.idle():
-                    quiet += 1
-                else:
-                    quiet = 0
+                busy = not (adapters_idle and self.router.idle() and self.timers.idle() and await self.dispatcher.idle())
+                quiet = 0 if busy else quiet + 1

@@ -9,9 +9,10 @@ adapters written against real libraries.
 
 from .base import Device
 from .garage import GarageDoorHardware
+from .lock import SmartLockHardware
 from .ota import FirmwareFleet
 from .thermostat import RoomSimulator
 from .traffic import TrafficLightHardware
 from .vending import VendingHardware
 
-__all__ = ["Device", "FirmwareFleet", "GarageDoorHardware", "RoomSimulator", "TrafficLightHardware", "VendingHardware"]
+__all__ = ["Device", "FirmwareFleet", "GarageDoorHardware", "RoomSimulator", "SmartLockHardware", "TrafficLightHardware", "VendingHardware"]

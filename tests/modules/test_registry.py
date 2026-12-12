@@ -78,6 +78,21 @@ def test_changing_a_loaded_version_is_refused(tmp_path):
     assert reg.get("lamp", 1) is before
 
 
+def test_upgrade_workflow_keeps_the_old_version_beside_the_new(tmp_path):
+    spec = write_module(tmp_path, "lamp", LAMP_SPEC, LAMP_HOOKS)
+    reg = registry(tmp_path)
+    reg.reload()
+    # Keep v1 under new file names, and turn lamp.yaml into v2 with new hooks.
+    folder = spec.parent
+    (folder / "hooks_v1.py").write_text((folder / "hooks.py").read_text())
+    (folder / "lamp.v1.yaml").write_text(spec.read_text().replace("hooks: hooks", "hooks: hooks_v1"))
+    spec.write_text(lamp_v(2))
+    (folder / "hooks.py").write_text(LAMP_HOOKS + "\n# v2\n")
+    report = reg.reload()
+    assert report.refused == []
+    assert report.loaded == [("lamp", 2)] and report.unchanged == [("lamp", 1)]
+
+
 def test_a_broken_new_version_is_refused_and_the_old_one_keeps_serving(tmp_path):
     write_module(tmp_path, "lamp", lamp_v(1), LAMP_HOOKS, spec_file="lamp.v1.yaml")
     broken = write_module(tmp_path, "lamp", lamp_v(2).replace("toggle: off", "toggle: nowhere"), spec_file="lamp.yaml")

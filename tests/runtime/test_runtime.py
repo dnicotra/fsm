@@ -15,7 +15,7 @@ from fsm.runtime import (
     UnknownRevision,
 )
 
-from .helpers import HOUR, Harness, RecordingAdapter
+from .helpers import HOUR, Harness, RecordingAdapter, make_registry
 
 ORDER_CTX = {"id": "o-1", "items": ["book"]}
 
@@ -35,6 +35,20 @@ async def test_create_and_get():
         assert view.allowed_events == {"submit", "cancel"}
         assert view.context == ORDER_CTX
         assert (await rt.get("o-1")) == view
+
+
+async def test_create_merges_the_context_over_the_initial_context():
+    async with Harness().runtime() as rt:
+        view = await rt.create("order", instance_id="o", context={"id": "o"})
+        assert view.context == {"id": "o"}  # order has no initial_context
+    from fsm.core import StateDef, build_definition
+    registry = make_registry()
+    registry.add(build_definition(machine="defaults", version=1, initial="a", states=[StateDef("a")],
+                                  initial_context={"limit": 3, "mode": "auto"}))
+    async with Harness().runtime(registry=registry) as rt:
+        assert (await rt.create("defaults", instance_id="d", context={"mode": "manual"})).context == {
+            "limit": 3, "mode": "manual"}
+        assert (await rt.create("defaults", instance_id="e")).context == {"limit": 3, "mode": "auto"}
 
 
 async def test_create_generates_an_id_when_none_is_given():
@@ -161,6 +175,20 @@ async def test_full_mailbox_answers_mailbox_full():
         gate.set()
         await rt.settle()
         assert (await rt.get("c")).context == {"n": 2}
+
+
+async def test_settle_lets_a_backlog_drain():
+    # settle() once spun so hard that SQLite's worker thread starved and the
+    # outbox never drained.
+    async with Harness().runtime() as rt:
+        for i in range(20):
+            await rt.create("counter", instance_id=f"c{i}")
+        for _ in range(20):
+            for i in range(20):
+                await rt.send(f"c{i}", "inc")
+        await rt.settle(timeout=15)
+        assert await rt.store.outbox_size() == 0
+        assert (await rt.get("c7")).context == {"n": 20}
 
 
 async def test_shutdown_drains_queued_events():
@@ -304,6 +332,25 @@ async def test_adapter_calls_are_retried_with_backoff():
         await rt.settle()
         assert adapter.calls == [({"event": "audit", "user": "u1"}, "r", "r@2#0")]
         assert await rt.store.outbox_size() == 0
+
+
+async def test_adapter_lifecycle_runs_once_per_object():
+    class Lifecycle(RecordingAdapter):
+        def __init__(self):
+            super().__init__()
+            self.started, self.stopped = 0, 0
+
+        async def start(self, runtime):
+            self.started += 1
+
+        async def stop(self):
+            self.stopped += 1
+
+    h = Harness()
+    shared = h.adapters["audit"] = h.adapters["audit2"] = Lifecycle()
+    async with h.runtime():
+        assert shared.started == 1
+    assert shared.stopped == 1
 
 
 async def test_effects_without_an_adapter_stay_in_the_outbox():
