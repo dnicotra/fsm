@@ -7,6 +7,7 @@ Instances are reached only by id. Live actors are kept in LRU order; past
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Mapping
@@ -18,6 +19,7 @@ from fsm.ports import Placement
 from .actor import ActorDeps, Create, Deliver, InstanceActor, Migrate, copy_context
 from .errors import CreateRejected, InstanceExists, MailboxFull, ShuttingDown, UnknownInstance
 from .migration import MigrationError
+from .tracing import tracer
 from .status import INSTANCE_EXISTS, EventState, EventStatus
 
 Spawn = Callable[[Coroutine[Any, Any, None]], asyncio.Task[None]]
@@ -117,7 +119,12 @@ class Router:
             raise MailboxFull(actor.instance_id)
         event_id = new_event_id()
         self.deps.tracker.record(EventStatus(event_id, actor.instance_id, name, EventState.QUEUED))
-        actor.queue.put_nowait(make(event_id))
+        span = tracer.start_span(
+            f"fsm.event {name}",
+            attributes={"fsm.instance_id": actor.instance_id, "fsm.event": name, "fsm.event_id": event_id},
+        )
+        message = dataclasses.replace(make(event_id), queued_at=asyncio.get_running_loop().time(), span=span)
+        actor.queue.put_nowait(message)
         return event_id
 
     # Actors ---------------------------------------------------------------------------------
@@ -137,6 +144,9 @@ class Router:
                 del self._actors[actor.instance_id]
                 actor.stop()
                 excess -= 1
+
+    def mailbox_depths(self) -> list[int]:
+        return [a.queue.qsize() for a in self._actors.values()]
 
     def live_actors(self) -> int:
         return len(self._actors)

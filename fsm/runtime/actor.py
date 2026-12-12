@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -27,6 +28,8 @@ from fsm.ports import TRANSITION_TOPIC, Appended, Conflict, Duplicate, EventStor
 
 from .errors import ReplayError
 from .migration import MigrationError, migration_path, run_hooks
+from .observer import Observer
+from .tracing import SpanIndex, tracer
 from .status import CONFLICT, ERROR, INSTANCE_EXISTS, EventState, EventStatus, EventTracker
 
 if TYPE_CHECKING:
@@ -39,6 +42,8 @@ log = logging.getLogger("fsm.runtime.actor")
 class Deliver:
     event_id: str
     event: Event
+    queued_at: float = 0.0  # loop time, for latency
+    span: Any = None  # the event's OpenTelemetry span
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,8 @@ class Create:
     event: Event
     definition: MachineDefinition
     context: Mapping[str, Any]
+    queued_at: float = 0.0
+    span: Any = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +61,8 @@ class Migrate:
     event_id: str
     event: Event
     to_version: int
+    queued_at: float = 0.0
+    span: Any = None
 
 
 class _Stop:
@@ -73,6 +82,8 @@ class ActorDeps:
     on_commit: Callable[[], None]  # wakes the dispatcher
     on_timer_outcome: Callable[[str, bool], None]  # (timer_id, done)
     forget: Callable[[InstanceActor], None]  # removes the actor from the router
+    observer: Observer
+    spans: SpanIndex
 
 
 def rebuild(
@@ -231,9 +242,35 @@ class InstanceActor:
         )
         self._snapshot_revision = state.revision
 
+    # Timed, traced primitives ------------------------------------------------------------------
+
+    def _step(self, definition: MachineDefinition, run: Callable[..., StepResult], *args: Any) -> StepResult:
+        started = time.perf_counter()
+        with tracer.start_as_current_span("fsm.step"):
+            result = run(definition, *args, max_microsteps=self.deps.config.max_microsteps)
+        self.deps.observer.step_timed(definition.type, time.perf_counter() - started)
+        return result
+
+    async def _append(self, message: Deliver | Create | Migrate, record: LogRecord, expected: int,
+                      outbox: list[Any], key: str | None) -> Any:
+        started = time.perf_counter()
+        with tracer.start_as_current_span("fsm.commit", attributes={"fsm.revision": record.revision}):
+            result = await self.deps.store.append(self.instance_id, [record], expected, outbox, key)
+        self.deps.observer.commit_timed(time.perf_counter() - started)
+        if isinstance(result, Appended) and message.span is not None:
+            self.deps.spans.remember(self.instance_id, result.revision, message.span.get_span_context())
+        return result
+
     # Messages --------------------------------------------------------------------------------
 
     async def _handle(self, message: Deliver | Create | Migrate) -> None:
+        if message.span is not None:
+            with trace_context(message.span):
+                await self._dispatch_message(message)
+        else:
+            await self._dispatch_message(message)
+
+    async def _dispatch_message(self, message: Deliver | Create | Migrate) -> None:
         if isinstance(message, Create):
             await self._create(message)
         elif isinstance(message, Migrate):
@@ -267,9 +304,7 @@ class InstanceActor:
             migration=Migration(source.version, new.configuration, new.context, new.timers),
         )
         notice = transition_notice(self.instance_id, target, message.event_id, message.event, result)
-        appended = await self.deps.store.append(
-            self.instance_id, [record], self.state.revision, [*result.effects, notice], None
-        )
+        appended = await self._append(message, record, self.state.revision, [*result.effects, notice], None)
         if not isinstance(appended, Appended):
             await self._load()
             self._finish(message, EventState.REJECTED, reason=CONFLICT, detail="the instance changed while migrating")
@@ -284,7 +319,7 @@ class InstanceActor:
             self._finish(message, EventState.REJECTED, reason=INSTANCE_EXISTS, detail=f"{self.instance_id} exists")
             return
         definition = message.definition
-        result = start(definition, message.event, message.context, max_microsteps=self.deps.config.max_microsteps)
+        result = self._step(definition, start, message.event, message.context)
         if not result.committed:
             self._finish(message, result.status.value, reason=result.reason, detail=result.detail)
             return
@@ -293,7 +328,7 @@ class InstanceActor:
             result.microsteps, initial_context=message.context,
         )
         outbox = [*result.effects, transition_notice(self.instance_id, definition, message.event_id, message.event, result)]
-        appended = await self.deps.store.append(self.instance_id, [record], 0, outbox, None)
+        appended = await self._append(message, record, 0, outbox, None)
         if not isinstance(appended, Appended):
             await self._load()  # created concurrently elsewhere
             self._finish(message, EventState.REJECTED, reason=INSTANCE_EXISTS, detail=f"{self.instance_id} exists")
@@ -318,7 +353,7 @@ class InstanceActor:
 
         for attempt in (1, 2):
             assert self.state is not None and self.definition is not None
-            result = step(self.definition, self.state, event, max_microsteps=self.deps.config.max_microsteps)
+            result = self._step(self.definition, step, self.state, event)
             if not result.committed:
                 self._finish(message, result.status.value, reason=result.reason, detail=result.detail)
                 self._timer_outcome(event, done=True)
@@ -328,9 +363,7 @@ class InstanceActor:
                 self.definition.type, self.definition.version, result.microsteps,
             )
             outbox = [*result.effects, transition_notice(self.instance_id, self.definition, message.event_id, event, result)]
-            appended = await self.deps.store.append(
-                self.instance_id, [record], self.state.revision, outbox, event.idempotency_key
-            )
+            appended = await self._append(message, record, self.state.revision, outbox, event.idempotency_key)
             if isinstance(appended, Appended):
                 self.state = result.state
                 self.deps.on_commit()
@@ -359,16 +392,44 @@ class InstanceActor:
 
     def _finish(self, message: Deliver | Create | Migrate, state: EventState | str, **fields: Any) -> None:
         reason = fields.pop("reason", None)
-        self.deps.tracker.record(
+        status = self.deps.tracker.record(
             EventStatus(
                 message.event_id, self.instance_id, message.event.name, EventState(state),
                 reason=str(reason) if reason is not None else None, **fields,
             )
         )
+        self._report(message, status)
+
+    def _report(self, message: Deliver | Create | Migrate, status: EventStatus) -> None:
+        if self.definition is not None:
+            machine: str | None = self.definition.type
+        elif isinstance(message, Create):
+            machine = message.definition.type
+        else:
+            machine = None
+        elapsed = asyncio.get_running_loop().time() - message.queued_at if message.queued_at else 0.0
+        self.deps.observer.event_finished(machine, status.state.value, status.reason, elapsed)
+        extra = {"instance_id": self.instance_id, "machine_type": machine, "event": status.event,
+                 "revision": status.revision, "status": status.state.value}
+        if status.state is EventState.COMMITTED:
+            log.debug("event %s committed", status.event, extra=extra)
+        else:
+            log.info("event %s %s: %s", status.event, status.state.value, status.reason, extra=extra | {
+                "reason": status.reason, "detail": status.detail})
+        span = message.span
+        if span is not None:
+            span.set_attribute("fsm.status", status.state.value)
+            if status.revision is not None:
+                span.set_attribute("fsm.revision", status.revision)
+            if status.reason is not None:
+                span.set_attribute("fsm.reason", status.reason)
+            if machine:
+                span.set_attribute("fsm.machine", machine)
+            span.end()
 
     def _finish_duplicate(self, message: Deliver, duplicate: Duplicate) -> None:
         original = self.deps.tracker.get(duplicate.event_id)
-        self.deps.tracker.record(
+        status = self.deps.tracker.record(
             EventStatus(
                 message.event_id, self.instance_id, message.event.name, EventState.COMMITTED,
                 revision=duplicate.revision,
@@ -376,6 +437,7 @@ class InstanceActor:
                 duplicate=True,
             )
         )
+        self._report(message, status)
 
     def _timer_outcome(self, event: Event, *, done: bool) -> None:
         if event.timer_id is not None:
@@ -392,6 +454,21 @@ class InstanceActor:
             if isinstance(message, (Deliver, Create, Migrate)):
                 self._finish(message, EventState.FAILED, reason=ERROR, detail=detail)
                 self._timer_outcome(message.event, done=False)
+
+
+class trace_context:  # noqa: N801 - used like a function
+    """Make ``span`` the current span (without ending it) for the ``with`` block."""
+
+    def __init__(self, span: Any) -> None:
+        from opentelemetry import trace
+
+        self._cm = trace.use_span(span, end_on_exit=False)
+
+    def __enter__(self) -> None:
+        self._cm.__enter__()
+
+    def __exit__(self, *exc: object) -> None:
+        self._cm.__exit__(*exc)
 
 
 def copy_context(context: Mapping[str, Any]) -> dict[str, Any]:

@@ -14,6 +14,7 @@ and write snapshots. Outbox items not yet dispatched stay in the store.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AsyncExitStack
@@ -27,13 +28,17 @@ from fsm.ports import Clock, EffectAdapter, EventBus, EventStore, LogRecord, Pla
 
 from .actor import ActorDeps, rebuild
 from .dispatcher import Dispatcher
+from .observer import Observers
 from .errors import UnknownInstance, UnknownRevision
 from .router import Router
 from .status import EventStatus, EventTracker
 from .timers import TimerService
+from .tracing import SpanIndex
 
 if TYPE_CHECKING:
     from fsm.modules import Registry, ReloadReport
+
+log = logging.getLogger("fsm.runtime")
 
 
 @dataclass(frozen=True)
@@ -83,18 +88,24 @@ class Runtime:
         self._load_modules = load_modules
         self._on_close = list(on_close)  # e.g. closing stores this runtime created
         self.reload_report: ReloadReport | None = None
+        self.metrics: Any = None  # set by fsm.observability when metrics are enabled
         self._stack: AsyncExitStack | None = None
+        self.observers = Observers()
+        spans = SpanIndex()
 
         deps = ActorDeps(
             registry=registry, store=self.store, tracker=self.tracker, config=self.config,
             on_commit=lambda: self.dispatcher.wake(),
             on_timer_outcome=lambda timer_id, done: self.timers.outcome(timer_id, done),
             forget=lambda actor: self.router.forget(actor),
+            observer=self.observers,
+            spans=spans,
         )
         self.router = Router(deps, self.placement, self._spawn_actor)
         self.timers = TimerService(self.timer_store, self.clock, self.router.send, self.config)
         self.dispatcher = Dispatcher(
-            self.store, self.bus, self.router, self.timers, adapters or {}, self.clock, self.config
+            self.store, self.bus, self.router, self.timers, adapters or {}, self.clock, self.config,
+            observer=self.observers, spans=spans,
         )
         self._actor_group: asyncio.TaskGroup | None = None
 
@@ -103,6 +114,8 @@ class Runtime:
     async def __aenter__(self) -> Runtime:
         if self._load_modules:
             self.reload_report = self.registry.reload()
+            for refused in self.reload_report.refused:
+                log.error("module refused: %s", refused)
         await self.timers.load()
         stack = AsyncExitStack()
         await stack.__aenter__()
@@ -117,6 +130,11 @@ class Runtime:
             timer_group = await stack.enter_async_context(asyncio.TaskGroup())
             timer_task = timer_group.create_task(self.timers.run(), name="fsm-timers")
             stack.callback(timer_task.cancel)
+            for adapter in self.dispatcher.adapters.values():
+                if hasattr(adapter, "start"):
+                    await adapter.start(self)
+                if hasattr(adapter, "stop"):
+                    stack.push_async_callback(adapter.stop)
         except BaseException:
             await stack.aclose()
             raise

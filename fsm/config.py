@@ -10,10 +10,19 @@ code outside the adapter. A config file is TOML::
     [runtime]
     mailbox_size = 1000
     snapshot_every = 100
+
+    [observability]
+    metrics = true                   # serve Prometheus metrics on /metrics
+    tracing = "none"                 # or "console"
+
+    [adapters.email]                 # an effect adapter named "email"
+    factory = "myapp.adapters:Email" # module:callable, called with the other keys
+    host = "smtp.example.com"
 """
 
 from __future__ import annotations
 
+import importlib
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
@@ -58,15 +67,48 @@ class RuntimeConfig:
 
 
 @dataclass(frozen=True)
+class AdapterConfig:
+    """An effect adapter built from ``factory`` (``"module:callable"``) called with ``options``."""
+
+    factory: str
+    options: Mapping[str, Any] = field(default_factory=dict)
+
+    def build(self) -> Any:
+        module_name, _, attr = self.factory.partition(":")
+        if not module_name or not attr:
+            raise ValueError(f"adapter factory must look like 'module:callable', not {self.factory!r}")
+        factory = getattr(importlib.import_module(module_name), attr)
+        return factory(**self.options)
+
+
+@dataclass(frozen=True)
+class ObservabilityConfig:
+    metrics: bool = True
+    tracing: Literal["none", "console"] = "none"
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> ObservabilityConfig:
+        unknown = set(data) - {"metrics", "tracing"}
+        if unknown:
+            raise ValueError(f"unknown observability settings: {', '.join(sorted(unknown))}")
+        tracing = data.get("tracing", "none")
+        if tracing not in ("none", "console"):
+            raise ValueError(f"tracing must be 'none' or 'console', not {tracing!r}")
+        return cls(metrics=bool(data.get("metrics", True)), tracing=tracing)
+
+
+@dataclass(frozen=True)
 class Config:
     machines: tuple[str, ...] = ("machines",)
     store: Literal["memory", "sqlite"] = "memory"
     database: str = "fsm.db"
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
+    adapters: Mapping[str, AdapterConfig] = field(default_factory=dict)
+    observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> Config:
-        unknown = set(data) - {"machines", "store", "database", "runtime"}
+        unknown = set(data) - {"machines", "store", "database", "runtime", "adapters", "observability"}
         if unknown:
             raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
         store = data.get("store", "memory")
@@ -77,6 +119,8 @@ class Config:
             store=store,
             database=str(data.get("database", "fsm.db")),
             runtime=RuntimeConfig.from_mapping(data.get("runtime", {})),
+            adapters={name: _adapter(name, spec) for name, spec in data.get("adapters", {}).items()},
+            observability=ObservabilityConfig.from_mapping(data.get("observability", {})),
         )
 
     @classmethod
@@ -85,13 +129,23 @@ class Config:
             return cls.from_mapping(tomllib.load(f))
 
 
+def _adapter(name: str, spec: Any) -> AdapterConfig:
+    if not isinstance(spec, Mapping) or not isinstance(spec.get("factory"), str):
+        raise ValueError(f"adapter {name!r} needs a 'factory' string")
+    options = {k: v for k, v in spec.items() if k != "factory"}
+    return AdapterConfig(spec["factory"], options)
+
+
 def build_runtime(
     config: Config,
     *,
     adapters: Mapping[str, EffectAdapter] | None = None,
     clock: Clock | None = None,
 ) -> Runtime:
-    """Wire the adapters named in ``config`` into a runtime; modules are loaded on start."""
+    """Wire the adapters named in ``config`` into a runtime; modules are loaded on start.
+
+    ``adapters`` are added to (and override) the ones the config file declares.
+    """
     from fsm.adapters import MemoryBus, MemoryEventStore, MemoryTimerStore, SqliteEventStore, SqliteTimerStore
     from fsm.modules import Registry
     from fsm.runtime import Runtime
@@ -110,7 +164,7 @@ def build_runtime(
         timer_store=timer_store,
         bus=MemoryBus(),
         clock=clock,
-        adapters=adapters,
+        adapters={**{name: spec.build() for name, spec in config.adapters.items()}, **(adapters or {})},
         config=config.runtime,
         load_modules=True,
         on_close=on_close,

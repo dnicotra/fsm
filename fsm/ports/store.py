@@ -87,6 +87,8 @@ class OutboxItem:
     attempts: int = 0
     not_before: float = 0.0
     last_error: str | None = None
+    #: When the commit happened (the timestamp of the event that produced it), for outbox lag.
+    created_at: float = 0.0
 
     @property
     def idempotency_key(self) -> str:

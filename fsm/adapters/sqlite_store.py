@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     effect       TEXT    NOT NULL,
     attempts     INTEGER NOT NULL DEFAULT 0,
     not_before   REAL    NOT NULL DEFAULT 0,
-    last_error   TEXT
+    last_error   TEXT,
+    created_at   REAL    NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS outbox_due ON outbox (not_before, id);
 CREATE TABLE IF NOT EXISTS timers (
@@ -184,8 +185,12 @@ class SqliteEventStore:
                     ],
                 )
                 await db.executemany(
-                    "INSERT INTO outbox (instance_id, machine_type, revision, idx, effect) VALUES (?, ?, ?, ?, ?)",
-                    [(instance_id, last.machine_type, last.revision, i, text) for i, text in enumerate(effects)],
+                    "INSERT INTO outbox (instance_id, machine_type, revision, idx, effect, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (instance_id, last.machine_type, last.revision, i, text, last.event.ts)
+                        for i, text in enumerate(effects)
+                    ],
                 )
                 if dedup_key is not None:
                     await db.execute(
@@ -228,12 +233,13 @@ class SqliteEventStore:
 
     async def pending_outbox(self, limit: int, now: float) -> list[OutboxItem]:
         rows = await self._fetchall(
-            "SELECT id, instance_id, machine_type, revision, idx, effect, attempts, not_before, last_error"
+            "SELECT id, instance_id, machine_type, revision, idx, effect, attempts, not_before, last_error, created_at"
             " FROM outbox WHERE not_before <= ? ORDER BY id LIMIT ?",
             (now, limit),
         )
         return [
-            OutboxItem(r[0], r[1], r[2], r[3], r[4], Effect.from_dict(loads(r[5])), r[6], r[7], r[8]) for r in rows
+            OutboxItem(r[0], r[1], r[2], r[3], r[4], Effect.from_dict(loads(r[5])), r[6], r[7], r[8], r[9])
+            for r in rows
         ]
 
     async def ack_outbox(self, ids: Sequence[int]) -> None:

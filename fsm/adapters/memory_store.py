@@ -59,7 +59,9 @@ class MemoryEventStore:
         for index, effect in enumerate(effects):
             item_id = self._next_outbox_id
             self._next_outbox_id += 1
-            self._outbox[item_id] = OutboxItem(item_id, instance_id, last.machine_type, last.revision, index, effect)
+            self._outbox[item_id] = OutboxItem(
+                item_id, instance_id, last.machine_type, last.revision, index, effect, created_at=last.event.ts
+            )
         if dedup_key is not None:
             self._dedup[(instance_id, dedup_key)] = Duplicate(last.event_id, last.revision)
         return Appended(last.revision)

@@ -23,9 +23,13 @@ from fsm.core import CallAdapter, CancelTimer, Event, Notify, SendEvent, StartTi
 from fsm.ports import BusMessage, Clock, EffectAdapter, EventBus, EventStore, OutboxItem, TimerRow
 
 from ._aio import wait_first
+from opentelemetry.trace import Link
+
 from .errors import UnknownInstance
+from .observer import Observer
 from .router import Router
 from .timers import TimerService
+from .tracing import SpanIndex, tracer
 
 log = logging.getLogger("fsm.runtime.dispatcher")
 
@@ -44,7 +48,11 @@ class Dispatcher:
         adapters: Mapping[str, EffectAdapter],
         clock: Clock,
         config: RuntimeConfig,
+        observer: Observer | None = None,
+        spans: SpanIndex | None = None,
     ) -> None:
+        self.observer = observer or Observer()
+        self.spans = spans or SpanIndex()
         self.store = store
         self.bus = bus
         self.router = router
@@ -86,16 +94,33 @@ class Dispatcher:
             self._busy = False
 
     async def _dispatch(self, item: OutboxItem) -> None:
-        try:
-            await self._execute(item)
-        except PermanentFailure as exc:
-            log.error("dropping %s effect from %s: %s", item.effect.kind, item.idempotency_key, exc)
-        except Exception as exc:  # noqa: BLE001 - retried with backoff
-            delay = min(self.config.retry_max, self.config.retry_initial * 2**item.attempts)
-            log.warning("%s effect from %s failed (%s); retrying in %.1fs",
-                        item.effect.kind, item.idempotency_key, exc, delay)
-            await self.store.retry_outbox(item.id, self.clock.now() + delay, f"{type(exc).__name__}: {exc}")
-            return
+        kind = item.effect.kind
+        origin = self.spans.get(item.instance_id, item.revision)
+        extra = {"instance_id": item.instance_id, "machine_type": item.machine_type, "revision": item.revision,
+                 "effect": kind}
+        with tracer.start_as_current_span(
+            f"fsm.effect {kind}",
+            links=[Link(origin)] if origin is not None else None,
+            attributes={"fsm.instance_id": item.instance_id, "fsm.revision": item.revision,
+                        "fsm.effect": kind, "fsm.attempt": item.attempts + 1},
+        ) as span:
+            try:
+                await self._execute(item)
+            except PermanentFailure as exc:
+                log.error("dropping %s effect from %s: %s", kind, item.idempotency_key, exc, extra=extra)
+                span.set_attribute("fsm.result", "dropped")
+                self.observer.effect_done(kind, "dropped")
+            except Exception as exc:  # noqa: BLE001 - retried with backoff
+                delay = min(self.config.retry_max, self.config.retry_initial * 2**item.attempts)
+                log.warning("%s effect from %s failed (%s); retrying in %.1fs",
+                            kind, item.idempotency_key, exc, delay, extra=extra)
+                span.set_attribute("fsm.result", "retry")
+                self.observer.effect_done(kind, "retry")
+                await self.store.retry_outbox(item.id, self.clock.now() + delay, f"{type(exc).__name__}: {exc}")
+                return
+            else:
+                span.set_attribute("fsm.result", "ok")
+                self.observer.effect_done(kind, "ok")
         await self.store.ack_outbox([item.id])
 
     async def _execute(self, item: OutboxItem) -> None:
