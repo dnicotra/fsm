@@ -4,7 +4,8 @@ Adapters are chosen here and nowhere else, so swapping the store changes no
 code outside the adapter. A config file is TOML::
 
     machines = ["machines"]
-    store = "memory"
+    store = "sqlite"            # or "memory"
+    database = "fsm.db"         # the SQLite file, when store = "sqlite"
 
     [runtime]
     mailbox_size = 1000
@@ -59,20 +60,22 @@ class RuntimeConfig:
 @dataclass(frozen=True)
 class Config:
     machines: tuple[str, ...] = ("machines",)
-    store: Literal["memory"] = "memory"
+    store: Literal["memory", "sqlite"] = "memory"
+    database: str = "fsm.db"
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> Config:
-        unknown = set(data) - {"machines", "store", "runtime"}
+        unknown = set(data) - {"machines", "store", "database", "runtime"}
         if unknown:
             raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
         store = data.get("store", "memory")
-        if store not in ("memory",):
+        if store not in ("memory", "sqlite"):
             raise ValueError(f"unknown store {store!r}")
         return cls(
             machines=tuple(data.get("machines", ("machines",))),
             store=store,
+            database=str(data.get("database", "fsm.db")),
             runtime=RuntimeConfig.from_mapping(data.get("runtime", {})),
         )
 
@@ -89,12 +92,17 @@ def build_runtime(
     clock: Clock | None = None,
 ) -> Runtime:
     """Wire the adapters named in ``config`` into a runtime; modules are loaded on start."""
-    from fsm.adapters import MemoryBus, MemoryEventStore, MemoryTimerStore
+    from fsm.adapters import MemoryBus, MemoryEventStore, MemoryTimerStore, SqliteEventStore, SqliteTimerStore
     from fsm.modules import Registry
     from fsm.runtime import Runtime
 
     registry = Registry(config.machines)
-    if config.store == "memory":
+    on_close = []
+    if config.store == "sqlite":
+        store = SqliteEventStore(config.database)
+        timer_store = SqliteTimerStore(store)
+        on_close.append(store.aclose)
+    else:
         store, timer_store = MemoryEventStore(), MemoryTimerStore()
     return Runtime(
         registry,
@@ -105,4 +113,5 @@ def build_runtime(
         adapters=adapters,
         config=config.runtime,
         load_modules=True,
+        on_close=on_close,
     )

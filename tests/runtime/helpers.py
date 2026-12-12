@@ -5,16 +5,21 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from fsm.adapters import FakeClock, MemoryEventStore, MemoryTimerStore
+from fsm.adapters import FakeClock, MemoryEventStore, MemoryTimerStore, SqliteEventStore, SqliteTimerStore
 from fsm.config import RuntimeConfig
 from fsm.core import Effect, StateDef, TransitionDef, action, build_definition
 from fsm.modules import Registry
 from fsm.runtime import Runtime
+from tests.asyncsupport import add_cleanup
 
 S = StateDef
 T = TransitionDef
 MACHINES = Path(__file__).resolve().parents[2] / "machines"
 HOUR = 3600.0
+
+# Set per test by tests/runtime/conftest.py.
+BACKEND = "memory"
+DATA_DIR: Path | None = None
 
 
 @action
@@ -83,12 +88,23 @@ def make_registry() -> Registry:
 class Harness:
     """Holds the stores and clock, so a second runtime can be started on the same state."""
 
+    _count = 0
+
     def __init__(self, **config):
-        self.store = MemoryEventStore()
-        self.timer_store = MemoryTimerStore()
+        self.store, self.timer_store = self.new_stores()
         self.clock = FakeClock()
         self.adapters: dict = {}
         self.config = replace(RuntimeConfig(), **config)
+
+    @classmethod
+    def new_stores(cls):
+        if BACKEND == "sqlite":
+            assert DATA_DIR is not None
+            cls._count += 1
+            store = SqliteEventStore(DATA_DIR / f"fsm-{cls._count}.db")
+            add_cleanup(store.aclose)
+            return store, SqliteTimerStore(store)
+        return MemoryEventStore(), MemoryTimerStore()
 
     def runtime(self, *, store=None, registry=None) -> Runtime:
         return Runtime(

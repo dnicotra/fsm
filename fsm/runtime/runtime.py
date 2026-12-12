@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -70,6 +70,7 @@ class Runtime:
         adapters: Mapping[str, EffectAdapter] | None = None,
         config: RuntimeConfig | None = None,
         load_modules: bool = False,
+        on_close: Sequence[Callable[[], Awaitable[None]]] = (),
     ) -> None:
         self.registry = registry
         self.store = store if store is not None else MemoryEventStore()
@@ -80,6 +81,7 @@ class Runtime:
         self.config = config if config is not None else RuntimeConfig()
         self.tracker = EventTracker(self.config.tracked_events)
         self._load_modules = load_modules
+        self._on_close = list(on_close)  # e.g. closing stores this runtime created
         self.reload_report: ReloadReport | None = None
         self._stack: AsyncExitStack | None = None
 
@@ -105,6 +107,8 @@ class Runtime:
         stack = AsyncExitStack()
         await stack.__aenter__()
         try:
+            for close in self._on_close:
+                stack.push_async_callback(close)
             self._actor_group = await stack.enter_async_context(asyncio.TaskGroup())
             stack.push_async_callback(self.router.stop)
             dispatch_group = await stack.enter_async_context(asyncio.TaskGroup())

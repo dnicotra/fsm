@@ -283,7 +283,7 @@ async def test_event_for_a_missing_instance_is_dropped():
         await rt.create("relay", instance_id="a", context={"peer": "nobody"})
         await rt.send("a", "ping", wait=True)
         await rt.settle()
-        assert rt.store.outbox_size() == 0
+        assert await rt.store.outbox_size() == 0
 
 
 async def test_adapter_calls_are_retried_with_backoff():
@@ -303,7 +303,7 @@ async def test_adapter_calls_are_retried_with_backoff():
         await h.clock.advance(5)
         await rt.settle()
         assert adapter.calls == [({"event": "audit", "user": "u1"}, "r", "r@2#0")]
-        assert rt.store.outbox_size() == 0
+        assert await rt.store.outbox_size() == 0
 
 
 async def test_effects_without_an_adapter_stay_in_the_outbox():
@@ -325,7 +325,7 @@ async def test_idle_actors_are_evicted_with_a_snapshot():
         await rt.send("c", "inc", wait=True)
         await asyncio.sleep(0.2)
         assert rt.live_actors() == 0
-        assert h.store.snapshot_of("c").revision == 2
+        assert (await h.store.snapshot_of("c")).revision == 2
         status = await rt.send("c", "inc", wait=True)
         assert status.revision == 3
         assert (await rt.get("c")).context == {"n": 2}
@@ -347,10 +347,10 @@ async def test_snapshots_are_written_every_n_records_and_are_only_a_cache():
         await rt.create("counter", instance_id="c")
         for _ in range(4):
             await rt.send("c", "inc", wait=True)
-        assert h.store.snapshot_of("c").revision == 3
+        assert (await h.store.snapshot_of("c")).revision == 3
     async with h.runtime() as rt:
         assert (await rt.get("c")).context == {"n": 4}
-    h.store.drop_snapshots()
+    await h.store.drop_snapshots()
     async with h.runtime() as rt:
         assert (await rt.get("c")).context == {"n": 4}
 

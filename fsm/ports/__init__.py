@@ -4,7 +4,17 @@ from .bus import TRANSITION_TOPIC, BusMessage, EventBus, Subscription
 from .clock import Clock
 from .effects import EffectAdapter
 from .placement import Placement
-from .store import AppendResult, Appended, Conflict, Duplicate, EventStore, LogRecord, OutboxItem, Snapshot
+from .store import (
+    AppendResult,
+    Appended,
+    Conflict,
+    Duplicate,
+    EventStore,
+    LogRecord,
+    Migration,
+    OutboxItem,
+    Snapshot,
+)
 from .timers import TimerRow, TimerStore
 
 __all__ = [
@@ -19,6 +29,7 @@ __all__ = [
     "EventBus",
     "EventStore",
     "LogRecord",
+    "Migration",
     "OutboxItem",
     "Placement",
     "Snapshot",

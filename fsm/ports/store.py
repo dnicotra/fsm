@@ -16,6 +16,20 @@ from fsm.core import ActiveTimer, Effect, Event, Microstep
 
 
 @dataclass(frozen=True)
+class Migration:
+    """The state an instance was moved to by ``migrate_from_<n>`` hooks.
+
+    The result is stored rather than recomputed, so the log replays even if a
+    migration hook later changes or is removed.
+    """
+
+    from_version: int
+    configuration: frozenset[str]
+    context: Mapping[str, Any]
+    timers: tuple[ActiveTimer, ...] = ()
+
+
+@dataclass(frozen=True)
 class LogRecord:
     instance_id: str
     revision: int
@@ -26,6 +40,8 @@ class LogRecord:
     microsteps: tuple[Microstep, ...]
     #: The context the instance was created with; only on the record at revision 1.
     initial_context: Mapping[str, Any] | None = None
+    #: Set on records that moved the instance to ``machine_version`` instead of processing an event.
+    migration: Migration | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +113,10 @@ class EventStore(Protocol):
         ...
 
     def read_log(self, instance_id: str, after: int = 0) -> AsyncIterator[LogRecord]: ...
+
+    def instance_ids(self) -> AsyncIterator[str]:
+        """Every instance with a log, for maintenance tools such as the replay check."""
+        ...
 
     async def find_dedup(self, instance_id: str, key: str) -> Duplicate | None: ...
 

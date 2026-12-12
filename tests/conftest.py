@@ -5,7 +5,17 @@ import inspect
 
 import pytest
 
-ASYNC_TEST_TIMEOUT = 10.0
+from tests.asyncsupport import CLEANUPS
+
+ASYNC_TEST_TIMEOUT = 20.0
+
+
+async def _run(test, kwargs):
+    try:
+        await asyncio.wait_for(test(**kwargs), ASYNC_TEST_TIMEOUT)
+    finally:
+        while CLEANUPS:
+            await CLEANUPS.pop()()
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -13,5 +23,5 @@ def pytest_pyfunc_call(pyfuncitem):
     if not inspect.iscoroutinefunction(pyfuncitem.obj):
         return None
     kwargs = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}
-    asyncio.run(asyncio.wait_for(pyfuncitem.obj(**kwargs), ASYNC_TEST_TIMEOUT))
+    asyncio.run(_run(pyfuncitem.obj, kwargs))
     return True
