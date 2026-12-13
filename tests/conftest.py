@@ -211,6 +211,9 @@ class NatsLab(LabEnv):
                 if asyncio.get_running_loop().time() > deadline:
                     raise TimeoutError(f"{name} never came up")
                 await asyncio.sleep(0.05)
+        # A process that started before another one saw it DEAD (no responders) and only
+        # resynchronises on its next heartbeat: give every process a few heartbeats.
+        await asyncio.sleep(3 * self.hb)
 
     def _group_of(self, domain: str) -> str:
         return next(g for g, ds in self.GROUPS.items() if domain in ds)
