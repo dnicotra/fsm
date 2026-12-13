@@ -130,7 +130,9 @@ class Tree:
             if self._started:
                 return self
             for rt in self.runtimes.values():
-                await rt.start()
+                await rt.start(connect=False)
+            for rt in self.runtimes.values():
+                rt.connect_relationships()
             await self.transport.connect()
             await self.directory.start()
             await self.ownership.start()

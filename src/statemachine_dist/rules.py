@@ -116,7 +116,7 @@ class _Not(Predicate):
 class Lambda(Predicate):
     """Wrap a plain ``fn(machine) -> bool`` as a predicate (escape hatch)."""
 
-    def __init__(self, fn: Callable[[Any], bool], label: str | None = None) -> None:
+    def __init__(self, fn: Callable[[Any], bool], label: str | Callable[[], str] | None = None):
         super().__init__()
         self.fn = fn
         self.label = label or getattr(fn, "__name__", "lambda")
@@ -125,7 +125,7 @@ class Lambda(Predicate):
         return bool(self.fn(machine))
 
     def describe(self) -> str:
-        return str(self.label)
+        return self.label() if callable(self.label) else str(self.label)
 
 
 # -- relationship predicates --------------------------------------------------------------
@@ -248,7 +248,7 @@ class ParamPredicates:
             except TypeError:
                 return False
 
-        return Lambda(fn, f"{self.label}.{text}")
+        return Lambda(fn, lambda: f"{self.label}.{text}")
 
     def above(self, x: float) -> Predicate:
         """Value strictly greater than ``x``."""

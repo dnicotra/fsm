@@ -135,6 +135,8 @@ class MachineHost:
         self._queue: asyncio.Queue[_Job] = asyncio.Queue()
         self._eval_pending = False
         self._flush_pending = False
+        self._in_job = False
+        self.rules_halted = False
         self._transitions: list[_Transition] = []
         self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
         self._tasks: list[asyncio.Task[None]] = []
@@ -277,7 +279,7 @@ class MachineHost:
 
     def _record_transition(self, event: str, source: str, target: str) -> None:
         self._transitions.append(_Transition(event, source, target))
-        if not self._flush_pending and self.started:
+        if not self._flush_pending and self.started and not self._in_job:
             self._flush_pending = True
             self._queue.put_nowait(_Job("flush"))
 
@@ -389,9 +391,11 @@ class MachineHost:
     async def _worker(self) -> None:
         while True:
             job = await self._queue.get()
+            self._in_job = True
             try:
                 if job.kind == "cmd":
                     assert job.cmd is not None and job.future is not None
+                    self.rules_halted = False
                     await self._run_command(job.cmd, job.future)
                 elif job.kind == "flush":
                     self._flush_pending = False
@@ -399,6 +403,7 @@ class MachineHost:
                 elif job.kind == "eval":
                     self._eval_pending = False
                 await self._evaluate()
+                self._publish_state()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -412,6 +417,8 @@ class MachineHost:
                             error_msg="internal error",
                         )
                     )
+            finally:
+                self._in_job = False
 
     async def _send_local(self, event: str, **kwargs: Any) -> None:
         assert self.machine is not None
@@ -420,7 +427,7 @@ class MachineHost:
             await result
 
     async def _evaluate(self) -> None:
-        if not self.rules.rules:
+        if not self.rules.rules or self.rules_halted:
             return
         assert self.machine is not None
 
@@ -439,6 +446,8 @@ class MachineHost:
         try:
             await self.rules.run(self.machine, lambda: self.active, fire, self.name)
         except RuleLoopError as err:
+            self.rules_halted = True
+            self.log("error", "automatic transitions halted until the next command")
             self.last_rule_error = str(err)
             self.rule_errors.append(str(err))
             self.local_log.append(LogRecord(time.time(), "error", str(err)))
@@ -760,8 +769,12 @@ class DomainRuntime:
         self._tasks.append(task)
         task.add_done_callback(lambda t: self._tasks.remove(t) if t in self._tasks else None)
 
-    async def start(self) -> None:
-        """Connect, construct and start every hosted machine, start heartbeats."""
+    async def start(self, connect: bool = True) -> None:
+        """Connect, construct and start every hosted machine, start heartbeats.
+
+        With ``connect=False`` the hosted machines do not track their relationships yet;
+        call :meth:`connect_relationships` once every runtime of a local tree is up.
+        """
         if self.started:
             return
         await self.transport.connect()
@@ -778,10 +791,15 @@ class DomainRuntime:
         self._tasks.append(loop.create_task(self._heartbeat_loop(), name="smd-heartbeat"))
         if self.debug:
             self._tasks.append(loop.create_task(self._lag_watchdog(), name="smd-lag-watchdog"))
+        self.started = True
+        if connect:
+            self.connect_relationships()
+        log.info("runtime %s started: %s", self.epoch, ", ".join(self.hosts))
+
+    def connect_relationships(self) -> None:
+        """Start tracking every hosted machine's children and peers."""
         for host in self.hosts.values():
             host.connect_relationships()
-        self.started = True
-        log.info("runtime %s started: %s", self.epoch, ", ".join(self.hosts))
 
     async def stop(self) -> None:
         """Stop hosting (heartbeats stop, so peers will see these machines as DEAD)."""

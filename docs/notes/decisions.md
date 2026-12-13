@@ -36,7 +36,9 @@ A command's reply carries the state right after the commanded transition; automa
 transitions triggered by it run afterwards in the same job (so they still precede the next
 command). A `RuleLoopError` (more than 32 automatic transitions for one trigger) is logged,
 kept in the host's `rule_errors` (shown in the local UI) and stops the cascade; there is no
-caller to raise it to.
+caller to raise it to. The machine then stays in its last state with automatic
+transitions *halted* until the next command arrives: otherwise every following trigger
+would replay the same 32-step loop.
 
 ## D5 — published state of statecharts
 
@@ -88,3 +90,11 @@ JetStream KV (server 2.10) has no per-key TTL on updates. The NATS transport sto
 `{value, expires_at}` envelopes and treats expired entries as absent; watchers fire a
 deletion when a watched entry's expiry passes without renewal. Clocks of the lab PCs are
 assumed to agree to well under a lease TTL (default 10 s).
+
+## D13 — `prepare` cannot be an event name
+
+python-statemachine 3.x stores its `prepare_event` callback group in the class attribute
+`prepare`; an event of that name replaces it and every transition then fails with an
+`AttributeError` (in plain `StateMachine` too). `DistributedStateMachine` rejects such a
+class at definition time with a clear `InvalidDefinition`. The spec's lab example uses
+`configure` instead of `prepare`.

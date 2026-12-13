@@ -6,16 +6,25 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from pathlib import Path
 
 import pytest
 
+from statemachine_dist import Tree
 from statemachine_dist.transport.base import Transport
 from statemachine_dist.transport.memory import MemoryBus
 
 pytest_plugins = ["statemachine_dist.testing"]
+
+ROOT = Path(__file__).resolve().parent.parent
+LAB_DIR = ROOT / "examples" / "lab"
+LAB_FILE = LAB_DIR / "lab.py"
+if str(LAB_DIR) not in sys.path:
+    sys.path.insert(0, str(LAB_DIR))
 
 
 def _free_port() -> int:
@@ -113,3 +122,57 @@ async def transport_factory(request: pytest.FixtureRequest) -> AsyncIterator[Tra
     yield make
     for t in made:
         await t.close()
+
+
+# -- the example lab on every transport -----------------------------------------------------
+
+
+class LabEnv:
+    """The example lab, either in-process or split across OS processes over NATS."""
+
+    tree: Tree
+    dead_after: float
+
+    async def kill(self, domain: str) -> None:
+        """Crash the process (runtime) hosting ``domain``."""
+        raise NotImplementedError
+
+    async def revive(self, domain: str) -> None:
+        """Restart it."""
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        """Tear everything down."""
+        raise NotImplementedError
+
+
+class MemoryLab(LabEnv):
+    def __init__(self, hb: float) -> None:
+        import lab
+
+        self.tree = Tree.local(*lab.MACHINES, hb_interval=hb)
+        self.dead_after = 3 * hb
+
+    async def kill(self, domain: str) -> None:
+        await self.tree.kill(domain)
+
+    async def revive(self, domain: str) -> None:
+        await self.tree.revive(domain)
+
+    async def close(self) -> None:
+        await self.tree.close()
+
+
+@pytest.fixture(params=["memory"])
+async def lab_env(request: pytest.FixtureRequest) -> AsyncIterator[LabEnv]:
+    """The example lab, parametrised over transports."""
+    env: LabEnv
+    if request.param == "memory":
+        env = MemoryLab(hb=0.2)
+    else:  # pragma: no cover - filled in by the NATS phase
+        raise NotImplementedError(request.param)
+    await env.tree.start()
+    try:
+        yield env
+    finally:
+        await env.close()

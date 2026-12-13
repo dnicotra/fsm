@@ -17,7 +17,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from statemachine import StateMachine
+from statemachine.exceptions import InvalidDefinition
 from statemachine.factory import StateMachineMetaclass
+from statemachine.transition_list import TransitionList
 
 from ._compat import StateNamespace, WhenTransitionList, action_callback_names, make_offloaded
 from .params import Param, param_state
@@ -230,6 +232,10 @@ def publish_param(machine: Any, name: str, value: Any, quality: str, error: str 
 # -- the metaclass and base class ---------------------------------------------------------------
 
 
+_RESERVED_EVENT_NAMES = ("prepare",)
+"""Names python-statemachine uses as class attributes (an event there breaks dispatch)."""
+
+
 class DistributedMeta(StateMachineMetaclass):
     """Metaclass: accepts ``domain=``/``name=`` keywords, enables ``.when()`` and collects
     parameters, relationships and rules."""
@@ -246,6 +252,13 @@ class DistributedMeta(StateMachineMetaclass):
     def __init__(
         cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], **kwargs: Any
     ) -> None:
+        for reserved in _RESERVED_EVENT_NAMES:
+            value = namespace.get(reserved)
+            if isinstance(value, TransitionList):
+                raise InvalidDefinition(
+                    f"{name}: an event cannot be called {reserved!r}: python-statemachine "
+                    f"3.x uses that attribute internally (choose e.g. 'configure')"
+                )
         super().__init__(name, bases, dict(namespace))  # type: ignore[arg-type]
         params: dict[str, Param[Any]] = {}
         rels: dict[str, Relationship] = {}
@@ -269,6 +282,11 @@ class DistributedMeta(StateMachineMetaclass):
                     )
                 )
                 order += 1
+        for attr in list(params) + list(rels):
+            if attr in namespace and hasattr(StateMachine, attr):
+                raise InvalidDefinition(
+                    f"{name}.{attr}: the name is used by python-statemachine; rename it"
+                )
         cls.smd_params = params
         cls.smd_relationships = rels
         cls.smd_rules = rules
