@@ -51,6 +51,7 @@ class MachineMeta(BaseModel):
     domain: str
     cls: str
     states: list[str]
+    initial: str | None = None
     final_states: list[str] = Field(default_factory=list)
     events: list[str]
     transitions: list[tuple[str, str, str]] = Field(default_factory=list)

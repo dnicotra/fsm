@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="sm-split">
+  <section class="sm-col">
+    <h2>Machines</h2>
+    <sm-overview>
+      <table class="sm-table">
+        <thead><tr><th>machine</th><th>state</th><th>owner</th><th></th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr class="{{ 'fault' if r.fault }} {{ 'dead' if r.dead }}" data-machine="{{ r.name }}">
+            <td><a href="/m/{{ r.name }}">{{ r.name }}</a></td>
+            <td><span class="sm-state-badge state-{{ r.state }}">{{ r.state }}</span></td>
+            <td>{{ r.owner or "" }}</td><td></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </sm-overview>
+    <h2>Transitions</h2>
+    <sm-log></sm-log>
+  </section>
+  <section class="sm-col" id="detail">
+    <p class="sm-hint">Select a machine to open its panel here.</p>
+  </section>
+</div>
+{% endblock %}

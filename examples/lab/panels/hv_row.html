@@ -1,0 +1,11 @@
+<!-- Reusable symbol: one HV channel. Use as <sm-include src="hv_row.html" ch="HV::ch00">;
+     every "$ch" is replaced by the attribute's value. -->
+<div class="sm-flex-row">
+  <b style="width:80px">$ch</b>
+  <sm-state machine="$ch"></sm-state>
+  <sm-value param="$ch.vmon" format="%.0f"></sm-value>
+  <sm-value param="$ch.imon" format="%.2f"></sm-value>
+  <sm-button machine="$ch" event="switch_on">on</sm-button>
+  <sm-button machine="$ch" event="switch_off">off</sm-button>
+  <sm-button machine="$ch" event="reset">reset</sm-button>
+</div>

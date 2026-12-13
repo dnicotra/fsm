@@ -1,0 +1,36 @@
+<!-- The lab's synoptic: replaces the generated overview at "/". Edit and save: open
+     browsers reload it. Positions (at="x,y") are relative to the panel. -->
+<sm-panel title="Cryo bench — Measurement">
+  <div style="position:relative; width:760px; height:300px">
+    <img src="/panels/setup.svg" width="760" height="300" alt="setup">
+    <sm-state  at="335,80"  machine="LAB::Measurement"></sm-state>
+    <sm-value  at="45,80"   param="TEMP::Chiller.temp" format="%.2f"></sm-value>
+    <sm-state  at="45,110"  machine="TEMP::Chiller"></sm-state>
+    <sm-value  at="575,75"  param="PSU::PowerSupply.voltage" format="%.2f"></sm-value>
+    <sm-value  at="575,100" param="PSU::PowerSupply.current" format="%.3f"></sm-value>
+    <sm-state  at="575,125" machine="PSU::PowerSupply"></sm-state>
+    <sm-value  at="575,215" param="DAQ::Digitizer.count"></sm-value>
+    <sm-state  at="575,238" machine="DAQ::Digitizer"></sm-state>
+  </div>
+  <div class="sm-flex-row">
+    <sm-button machine="LAB::Measurement" event="configure">Configure</sm-button>
+    <sm-button machine="LAB::Measurement" event="start">Start</sm-button>
+    <sm-button machine="LAB::Measurement" event="stop">Stop</sm-button>
+    <sm-button machine="LAB::Measurement" event="shutdown">Shut down</sm-button>
+    <sm-button machine="LAB::Measurement" event="recover">Recover</sm-button>
+    <sm-owner machine="LAB::Measurement"></sm-owner>
+  </div>
+  <div class="sm-flex-row">
+    <sm-input param="PSU::PowerSupply.v_set"></sm-input>
+    <sm-input param="TEMP::Chiller.setpoint"></sm-input>
+  </div>
+  <h2>High voltage</h2>
+  <sm-include src="hv_row.html" ch="HV::ch00"></sm-include>
+  <sm-include src="hv_row.html" ch="HV::ch01"></sm-include>
+  <sm-include src="hv_row.html" ch="HV::ch02"></sm-include>
+  <sm-include src="hv_row.html" ch="HV::ch03"></sm-include>
+  <h2>Trends</h2>
+  <sm-trend params="TEMP::Chiller.temp" span="5m"></sm-trend>
+  <sm-trend params="PSU::PowerSupply.current" span="5m"></sm-trend>
+  <p><a href="/tree">all machines</a></p>
+</sm-panel>

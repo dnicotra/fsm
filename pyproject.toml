@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 nats = ["nats-py>=2.7"]
-ui = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "websockets>=12"]
+ui = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "websockets>=12", "python-multipart>=0.0.9"]
 visa = ["pyvisa>=1.13", "pyserial>=3.5"]
 all = ["statemachine-dist[nats,ui,visa]"]
 

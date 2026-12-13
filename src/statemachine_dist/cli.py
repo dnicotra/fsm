@@ -105,11 +105,18 @@ async def _run(
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
-    servers: list[Any] = []
+    ui_servers = None
     if ui:
         from .ui.app import serve_ui
 
-        servers = await serve_ui(runtime, ui_host, ui_port, local_port, panels)
+        ui_servers = await serve_ui(runtime, ui_host, ui_port, local_port, panels)
+        host, port = ui_servers.overview_address
+        print(
+            f"statemachine-dist: UI on http://{host}:{port}/ "
+            f"(local view: http://127.0.0.1:{ui_servers.local_address[1]}/local)",
+            file=sys.stderr,
+            flush=True,
+        )
     print(
         f"statemachine-dist: hosting {', '.join(runtime.hosts)} on {url}",
         file=sys.stderr,
@@ -118,8 +125,8 @@ async def _run(
     try:
         await stop.wait()
     finally:
-        for server in servers:
-            server.should_exit = True
+        if ui_servers is not None:
+            await ui_servers.stop()
         await runtime.stop()
 
 

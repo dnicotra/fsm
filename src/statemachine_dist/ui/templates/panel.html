@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}{{ stem }} — {{ title }}{% endblock %}
+{% block main %}
+<div class="sm-html-panel" data-panel="{{ stem }}">{{ panel | safe }}</div>
+{% endblock %}

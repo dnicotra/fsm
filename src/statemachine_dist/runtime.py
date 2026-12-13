@@ -660,6 +660,7 @@ def build_meta(name: str, machine: DistributedStateMachine) -> MachineMeta:
         domain=domain,
         cls=f"{cls.__module__}.{cls.__qualname__}",
         states=[s.id for s in cls.states_map.values()],
+        initial=cls.initial_state.id if cls.initial_state is not None else None,
         final_states=[s.id for s in cls.final_states],
         events=[e.id if hasattr(e, "id") else str(e) for e in machine.events],
         transitions=transitions,

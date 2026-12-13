@@ -54,3 +54,17 @@
   ancestor chain with fresh KV reads.
 - CLI: `tree`, `send`, `get`, `set`, `watch`, `take`, `release`, `include`, `exclude`,
   `manual`, with smoke tests against the multi-process NATS lab.
+
+### Phase 5 — web UI
+- `run --ui`: FastAPI overview app (all interfaces) and a local expert app on a separate
+  listener bound to 127.0.0.1; the browser talks JSON over a WebSocket to a bridge that
+  subscribes only to what the open page shows. htmx and all assets ship in the package.
+- Generated panels (state, buttons for allowed non-automatic events, widgets by parameter
+  type with limit colouring and range validation, in-browser trends, a built-in SVG diagram
+  with the active state highlighted), per-machine `Panel` layouts, free HTML panels with
+  `<sm-*>` custom elements, `<sm-include>` with `$var` substitution, overrides with
+  `<sm-panel for="...">`, and hot reload.
+- Overview: the lab's `overview.html` synoptic or a generated tree with faults pinned at the
+  top and a live transition log. Local view: driver errors, poll timings, process log, rule
+  errors; force state, force-take, poll interval, driver reconnect (all logged).
+- Tests over HTTP/WebSocket and in a real browser (Playwright).
