@@ -9,3 +9,6 @@ build/
 *.db-wal
 *.db-shm
 .hypothesis/
+.mypy_cache/
+.ruff_cache/
+uv.lock

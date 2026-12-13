@@ -1,0 +1,90 @@
+# Design decisions
+
+Decisions taken where the spec was ambiguous or where python-statemachine's behaviour
+differs from the spec's assumptions. The rule applied throughout: keep user code identical
+between local and distributed runs; when the library contradicts the spec, the library
+wins.
+
+## D1 — python-statemachine 3.x, not 2.x
+
+The spec asks for "latest 2.x". The current release is 3.2 and the spec also says to check
+the *installed* version's API. 3.x keeps every API the spec relies on (`StateMachine`,
+`State.to`, `cond=`, listeners, the async engine, `allowed_events`,
+`TransitionNotAllowed`, diagrams) and adds statecharts. We depend on
+`python-statemachine>=3.0,<4`. Notable 3.x differences: `current_state` is deprecated in
+favour of `configuration`; the async engine needs `await activate_initial_state()`.
+
+## D2 — `.when()` keeps the method form
+
+No public hook can add a method to the `TransitionList` returned by `State.to`, so the
+metaclass namespace re-classes plain `State` objects to a subclass whose builders return
+a `TransitionList` subclass with `.when()` (see `_compat.py` and
+`notes/statemachine-api.md`). The function form `when(transitions, predicate)` exists too
+and is required inside nested `State.Compound` bodies.
+
+## D3 — automatic transitions are level-triggered and also manually sendable
+
+A rule fires whenever its predicate *holds* while the machine is in a source state
+(checked after every relevant change), not only on a false→true edge. This is what makes
+"after quiescence no rule is enabled" a meaningful invariant. The event stays an ordinary
+event: it can also be sent by hand (no hidden guard is added). If a guard (`cond=`) on the
+transition rejects it, the rule is skipped for that cycle.
+
+## D4 — rule cascades and command replies
+
+A command's reply carries the state right after the commanded transition; automatic
+transitions triggered by it run afterwards in the same job (so they still precede the next
+command). A `RuleLoopError` (more than 32 automatic transitions for one trigger) is logged,
+kept in the host's `rule_errors` (shown in the local UI) and stops the cascade; there is no
+caller to raise it to.
+
+## D5 — published state of statecharts
+
+`StateMsg.state` is the comma-joined list of active state ids (for flat machines, simply
+the state id). `proxy.is_("x")` tests membership.
+
+## D6 — one worker thread per machine
+
+Synchronous callbacks, readers and writers of a machine run in a single worker thread
+owned by that machine. A slow instrument therefore never stalls the event loop or another
+machine, and calls to one instrument never run concurrently (most VISA/serial drivers are
+not thread-safe).
+
+## D7 — sync callbacks are offloaded only when hosted
+
+Outside a runtime a `DistributedStateMachine` is byte-for-byte a `StateMachine` (sync
+engine, callbacks run inline). When hosted, synchronous action callbacks found by name are
+replaced, on the instance, by async wrappers that run them in the worker thread; this
+switches the machine to the library's async engine. Guards stay synchronous and inline:
+they must be quick. Callbacks registered by decorator (`@event.on`) are not offloaded; use
+`async def` plus `await self.run_blocking(...)` there.
+
+## D8 — DEAD only on liveness failures, not on slow commands
+
+A command *timeout* raises `CommandTimeout` but does not mark the target DEAD (a slow
+`on_switch_on` is not a dead machine). No responders / a closed connection and failed
+snapshot requests do mark it DEAD. Heartbeat silence for `3 × interval` marks DEAD.
+
+## D9 — epochs
+
+Messages carry the publishing runtime's *epoch* (a random id chosen at start). A proxy that
+sees a new epoch (in a heartbeat or a message) resynchronises from a snapshot. Without it,
+a restarted runtime's sequence numbers would restart at 1 and be dropped as duplicates.
+
+## D10 — parent commands to excluded or manual children are dropped, not errors
+
+`Child.send()` to an excluded child returns `None` without sending; a child in manual mode
+answers its parent's commands with an "ignored" reply. Both are logged. This keeps a
+parent's `on_prepare` working when an operator has partitioned the tree.
+
+## D11 — ownership tokens are user names
+
+The spec puts authentication out of scope. A command's `owner_token` is the sender's user
+name (for a machine, its effective owner). Exclusion resets when the parent restarts.
+
+## D12 — KV TTL emulation on NATS
+
+JetStream KV (server 2.10) has no per-key TTL on updates. The NATS transport stores
+`{value, expires_at}` envelopes and treats expired entries as absent; watchers fire a
+deletion when a watched entry's expiry passes without renewal. Clocks of the lab PCs are
+assumed to agree to well under a lease TTL (default 10 s).
