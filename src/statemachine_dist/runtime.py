@@ -639,9 +639,11 @@ def _state_value(machine: DistributedStateMachine, state_id: str) -> Any:
     raise KeyError(state_id)
 
 
-def build_meta(name: str, machine: DistributedStateMachine) -> MachineMeta:
-    """Static description of a hosted machine."""
-    cls = type(machine)
+def build_meta(
+    name: str, machine: DistributedStateMachine | type[DistributedStateMachine]
+) -> MachineMeta:
+    """Static description of a machine (instance or class)."""
+    cls = machine if isinstance(machine, type) else type(machine)
     domain = name.split("::", 1)[0]
     transitions: list[tuple[str, str, str]] = []
     for state in cls.states_map.values():
@@ -662,7 +664,7 @@ def build_meta(name: str, machine: DistributedStateMachine) -> MachineMeta:
         states=[s.id for s in cls.states_map.values()],
         initial=cls.initial_state.id if cls.initial_state is not None else None,
         final_states=[s.id for s in cls.final_states],
-        events=[e.id if hasattr(e, "id") else str(e) for e in machine.events],
+        events=list(dict.fromkeys(ev for _, ev, _ in transitions)),
         transitions=transitions,
         automatic=[r.event for r in cls.smd_rules],
         children=[

@@ -68,3 +68,14 @@
   top and a live transition log. Local view: driver errors, poll timings, process log, rule
   errors; force state, force-take, poll interval, driver reconnect (all logged).
 - Tests over HTTP/WebSocket and in a real browser (Playwright).
+
+### Phase 6 — polish
+- `statemachine-dist diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
+  python-statemachine (Graphviz when installed, else the built-in SVG renderer or Mermaid)
+  and the domain tree.
+- Exporters: InfluxDB line protocol (batched, to the v2 HTTP API or any writer) and a
+  Prometheus `/metrics` endpoint (`run --prometheus PORT`).
+- Documentation site (mkdocs): quickstart, concepts, lab tutorial, UI, CLI, deployment,
+  testing, exporters, "why not Tango or EPICS?"; README with the positioning statement.
+- `FakeInstrument` moved to `statemachine_dist.sim` so the example lab runs without pytest
+  (re-exported from `statemachine_dist.testing`); `examples/lab/drive.py`.

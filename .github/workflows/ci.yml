@@ -21,6 +21,13 @@ jobs:
       - name: mypy
         run: uv run mypy
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --group docs --no-project mkdocs build --strict
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -40,8 +47,8 @@ jobs:
           echo "NATS_SERVER_BIN=/tmp/nats-server-${NATS_VERSION}-linux-amd64/nats-server" >> "$GITHUB_ENV"
       - run: uv sync --all-extras --group dev
       - name: Install the Playwright browser
-        run: uv run --with playwright playwright install --with-deps chromium || true
+        run: uv run playwright install --with-deps chromium
       - name: pytest
         env:
           SMD_CHAOS_SECONDS: "20"
-        run: uv run pytest -q
+        run: uv run pytest -q --timeout 300

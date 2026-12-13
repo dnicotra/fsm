@@ -66,6 +66,9 @@ def run(
         float | None, typer.Option("--hb-interval", help="Heartbeat period in seconds.")
     ] = None,
     debug: Annotated[bool, typer.Option("--debug", help="Loop-lag watchdog, debug logs.")] = False,
+    prometheus: Annotated[
+        int | None, typer.Option("--prometheus", help="Serve Prometheus /metrics on this port.")
+    ] = None,
     log_level: Annotated[str, typer.Option("--log-level")] = "INFO",
 ) -> None:
     """Host the machines of FILE (optionally only some domains) on a bus."""
@@ -80,7 +83,18 @@ def run(
     if panels is None and (Path(file).parent / "panels").is_dir():
         panels = Path(file).parent / "panels"
     asyncio.run(
-        _run(specs, url, hb, debug, ui, ui_host, ui_port, local_port or ui_port + 1, panels)
+        _run(
+            specs,
+            url,
+            hb,
+            debug,
+            ui,
+            ui_host,
+            ui_port,
+            local_port or ui_port + 1,
+            panels,
+            prometheus,
+        )
     )
 
 
@@ -94,6 +108,7 @@ async def _run(
     ui_port: int,
     local_port: int,
     panels: Path | None,
+    prometheus: int | None = None,
 ) -> None:
     from .runtime import DomainRuntime
     from .transport import make_transport
@@ -105,6 +120,12 @@ async def _run(
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
+    exporter = None
+    if prometheus is not None:
+        from .exporters import PrometheusExporter
+
+        exporter = await PrometheusExporter(port=prometheus).attach(runtime)
+        print(f"statemachine-dist: metrics on :{exporter.port}/metrics", file=sys.stderr)
     ui_servers = None
     if ui:
         from .ui.app import serve_ui
@@ -127,6 +148,8 @@ async def _run(
     finally:
         if ui_servers is not None:
             await ui_servers.stop()
+        if exporter is not None:
+            await exporter.close()
         await runtime.stop()
 
 
@@ -488,6 +511,58 @@ def manual(
     """Put MACHINE in manual mode (it ignores its parent's commands), or back."""
     _client(bus, user, lambda tree: tree.set_manual(machine, on))
     typer.echo(f"{machine} manual mode {'on' if on else 'off'}")
+
+
+@app.command()
+def diagram(
+    file: Annotated[Path, typer.Argument(help="Python file defining the machines.")],
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "-o",
+            "--output",
+            help="out.svg | out.dot | out.md (default: Markdown "
+            "with Mermaid on stdout). One file per machine plus the tree.",
+        ),
+    ] = None,
+) -> None:
+    """Draw every machine of FILE (via python-statemachine) and the domain tree."""
+    from .diagrams import machine_diagram, tree_dot, tree_mermaid, tree_svg
+
+    module = load_module(file)
+    specs = machine_specs(module)
+    # one diagram per class (several instances share one)
+    by_class = {s.cls: s for s in specs}
+    if output is None or output.suffix in (".md", ".mmd"):
+        parts = ["# Domain tree\n", "```mermaid", tree_mermaid(specs).rstrip(), "```\n"]
+        for cls, spec in by_class.items():
+            parts += [
+                f"## {cls.__name__} ({spec.domain_name})\n",
+                "```mermaid",
+                machine_diagram(spec, "mermaid").rstrip(),
+                "```\n",
+            ]
+        text = "\n".join(parts)
+        if output is None:
+            typer.echo(text)
+        else:
+            output.write_text(text, encoding="utf-8")
+            typer.echo(f"wrote {output}")
+        return
+    fmt = output.suffix.lstrip(".")
+    if fmt not in ("svg", "dot"):
+        raise typer.BadParameter("use an .svg, .dot or .md output file")
+    tree_text = tree_svg(specs) if fmt == "svg" else tree_dot(specs)
+    output.write_text(tree_text, encoding="utf-8")
+    written = [output]
+    for cls, spec in by_class.items():
+        target = output.with_name(f"{output.stem}.{cls.__name__}{output.suffix}")
+        try:
+            target.write_text(machine_diagram(spec, fmt), encoding="utf-8")
+        except RuntimeError as err:
+            raise typer.BadParameter(str(err)) from err
+        written.append(target)
+    typer.echo("wrote " + ", ".join(str(p) for p in written))
 
 
 def main() -> None:

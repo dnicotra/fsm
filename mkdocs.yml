@@ -1,0 +1,25 @@
+site_name: statemachine-dist
+site_description: Hierarchical, distributed state machines on python-statemachine
+repo_url: https://github.com/dnicotra/fsm
+docs_dir: docs
+theme:
+  name: readthedocs
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Concepts: concepts.md
+  - Lab tutorial: lab-tutorial.md
+  - Web UI: ui.md
+  - CLI: cli.md
+  - Deployment: deployment.md
+  - Testing: testing.md
+  - Exporters: exporters.md
+  - Why not Tango or EPICS?: why-not-tango-epics.md
+  - Design notes:
+      - python-statemachine API: notes/statemachine-api.md
+      - Decisions: notes/decisions.md
