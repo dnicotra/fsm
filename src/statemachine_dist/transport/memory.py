@@ -260,7 +260,21 @@ class MemoryTransport(Transport):
             if server:
                 break
         if server is None:
-            raise NoResponders(subject)
+            # As on NATS, a plain subscription matching the subject is a "responder" that
+            # never answers: the request then times out instead of failing fast.
+            listeners = [
+                sub
+                for client in self.bus.clients
+                if client._connected
+                for sub in client._subs
+                if not sub.closed and subject_matches(sub.pattern, subject)
+            ]
+            if not listeners:
+                raise NoResponders(subject)
+            for sub in listeners:
+                sub.queue.put_nowait((subject, data))
+            await asyncio.sleep(timeout)
+            raise TransportTimeout(subject)
         task: asyncio.Future[bytes] = asyncio.ensure_future(server.handler(subject, data))
         try:
             reply = await asyncio.wait_for(asyncio.shield(task), timeout)

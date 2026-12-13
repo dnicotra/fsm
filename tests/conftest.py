@@ -163,15 +163,114 @@ class MemoryLab(LabEnv):
         await self.tree.close()
 
 
-@pytest.fixture(params=["memory"])
+class NatsLab(LabEnv):
+    """The lab split across three OS processes talking over a real nats-server."""
+
+    GROUPS = {"p1": ["PSU", "DAQ"], "p2": ["TEMP"], "p3": ["HV", "LAB"]}
+
+    def __init__(self, server: NatsServer, hb: float) -> None:
+        self.server = server
+        self.hb = hb
+        self.dead_after = 3 * hb
+        self.procs: dict[str, subprocess.Popen[bytes]] = {}
+        self.tree = Tree.connect(server.url, hb_interval=hb)
+
+    def _spawn(self, group: str) -> None:
+        cmd = [
+            sys.executable,
+            "-m",
+            "statemachine_dist.cli",
+            "run",
+            str(LAB_FILE),
+            "--bus",
+            self.server.url,
+            "--hb-interval",
+            str(self.hb),
+            "--log-level",
+            "WARNING",
+        ]
+        for d in self.GROUPS[group]:
+            cmd += ["--domain", d]
+        self.procs[group] = subprocess.Popen(
+            cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+
+    async def start(self, names: list[str]) -> None:
+        for group in self.GROUPS:
+            self._spawn(group)
+        await self.tree.start()
+        await self.wait_alive(names)
+
+    async def wait_alive(self, names: list[str], timeout: float = 20.0) -> None:
+        import asyncio
+
+        for name in names:
+            handle = await self.tree.get(name)
+            deadline = asyncio.get_running_loop().time() + timeout
+            while handle.state in ("DEAD", "UNKNOWN"):
+                if asyncio.get_running_loop().time() > deadline:
+                    raise TimeoutError(f"{name} never came up")
+                await asyncio.sleep(0.05)
+
+    def _group_of(self, domain: str) -> str:
+        return next(g for g, ds in self.GROUPS.items() if domain in ds)
+
+    async def kill(self, domain: str) -> None:
+        proc = self.procs[self._group_of(domain)]
+        proc.kill()
+        proc.wait(5)
+
+    async def revive(self, domain: str) -> None:
+        self._spawn(self._group_of(domain))
+
+    async def close(self) -> None:
+        await self.tree.close()
+        for proc in self.procs.values():
+            if proc.poll() is None:
+                proc.terminate()
+        for proc in self.procs.values():
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+@pytest.fixture
+def fresh_nats_server() -> Iterator[NatsServer]:
+    """A nats-server for one test (clean subjects and KV)."""
+    binary = nats_binary()
+    if binary is None:
+        pytest.skip("nats-server not found (set NATS_SERVER_BIN)")
+    server = NatsServer(binary)
+    server.start()
+    yield server
+    server.cleanup()
+
+
+LAB_MACHINES = [
+    "LAB::Measurement",
+    "PSU::PowerSupply",
+    "TEMP::Chiller",
+    "DAQ::Digitizer",
+    "HV::ch00",
+    "HV::ch01",
+    "HV::ch02",
+    "HV::ch03",
+]
+
+
+@pytest.fixture(params=["memory", pytest.param("nats", marks=pytest.mark.nats)])
 async def lab_env(request: pytest.FixtureRequest) -> AsyncIterator[LabEnv]:
-    """The example lab, parametrised over transports."""
+    """The example lab, parametrised over transports (memory: one process; nats: three
+    OS processes)."""
     env: LabEnv
     if request.param == "memory":
         env = MemoryLab(hb=0.2)
-    else:  # pragma: no cover - filled in by the NATS phase
-        raise NotImplementedError(request.param)
-    await env.tree.start()
+        await env.tree.start()
+    else:
+        server = request.getfixturevalue("fresh_nats_server")
+        env = NatsLab(server, hb=0.25)
+        await env.start(LAB_MACHINES)
     try:
         yield env
     finally:

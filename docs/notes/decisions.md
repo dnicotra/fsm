@@ -98,3 +98,14 @@ python-statemachine 3.x stores its `prepare_event` callback group in the class a
 `AttributeError` (in plain `StateMachine` too). `DistributedStateMachine` rejects such a
 class at definition time with a clear `InvalidDefinition`. The spec's lab example uses
 `configure` instead of `prepare`.
+
+## D14 — request subjects live under `smd.<domain>._rpc.<name>`
+
+The spec lists `smd.<domain>.<name>.cmd` and `.snapshot`. A proxy subscribes to
+`smd.<domain>.<name>.>` (one subscription, so state and parameter messages stay in order);
+on NATS that subscription also matches the request subjects and therefore counts as a
+responder, so a request to a dead machine would time out instead of failing fast with "no
+responders". Commands and snapshots are therefore served on
+`smd.<domain>._rpc.<name>.cmd|snapshot`; machine and domain names may not start with `_`.
+Publications keep the spec's subjects. The in-memory transport mirrors the NATS behaviour
+(a plain matching subscriber swallows a request) and the conformance suite checks it.

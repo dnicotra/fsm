@@ -369,8 +369,13 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
 
 
 def _check_token(value: str, what: str) -> None:
-    if not value or any(c in value for c in ". *>:") or not value.isprintable():
-        raise ValueError(f"invalid {what} {value!r}: no dots, spaces, ':', '*' or '>'")
+    if (
+        not value
+        or value.startswith("_")
+        or any(c in value for c in ". *>:")
+        or not value.isprintable()
+    ):
+        raise ValueError(f"invalid {what} {value!r}: no dots, spaces, ':', '*', '>' or leading '_'")
 
 
 def hosting(host: MachineHost, name: str) -> contextvars.Token[_Hosting | None]:

@@ -55,7 +55,7 @@ from .messages import (
     new_id,
 )
 from .params import Setting, param_state
-from .proxies import Directory, RemoteMachine, split_name, subject_base
+from .proxies import Directory, RemoteMachine, rpc_subject, split_name, subject_base
 from .rules import Rule, RuleEngine
 
 if TYPE_CHECKING:
@@ -170,9 +170,8 @@ class MachineHost:
         """Serve commands/snapshots and start the worker, outbox and pollers."""
         assert self.machine is not None
         t = self.runtime.transport
-        base = subject_base(self.name)
-        self._subs.append(await t.serve(base + ".cmd", self._on_command))
-        self._subs.append(await t.serve(base + ".snapshot", self._on_snapshot))
+        self._subs.append(await t.serve(rpc_subject(self.name, "cmd"), self._on_command))
+        self._subs.append(await t.serve(rpc_subject(self.name, "snapshot"), self._on_snapshot))
         loop = asyncio.get_running_loop()
         self._tasks.append(loop.create_task(self._worker(), name=f"smd-worker-{self.name}"))
         self._tasks.append(loop.create_task(self._drain_outbox(), name=f"smd-out-{self.name}"))

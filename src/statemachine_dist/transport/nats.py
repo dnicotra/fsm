@@ -1,0 +1,403 @@
+"""NATS transport (optional extra ``[nats]``).
+
+Pub/sub and request/reply map directly onto core NATS; the KV store is a JetStream
+key-value bucket (the server must run with JetStream enabled: ``nats-server -js``).
+
+JetStream KV on nats-server 2.10 has no per-key TTL for updates, so values are stored in
+an envelope ``{"v": value, "exp": expiry_wall_time | None}``: expired entries read as
+absent, and watchers report a deletion when an entry's expiry passes without renewal
+(see ``docs/notes/decisions.md``, D12).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from typing import Any
+
+import msgpack
+import nats
+import nats.errors as nerr
+import nats.js.errors as jerr
+from nats.aio.client import Client
+from nats.aio.msg import Msg
+
+from ..errors import NoResponders, TransportClosed, TransportError, TransportTimeout
+from .base import (
+    DEFAULT_BUCKET,
+    ConnectionListener,
+    Handler,
+    KeyExists,
+    KVEntry,
+    KVHandler,
+    RequestHandler,
+    Subscription,
+    Transport,
+)
+
+__all__ = ["NatsTransport"]
+
+log = logging.getLogger("statemachine_dist.transport.nats")
+
+_CLOSED = (nerr.ConnectionClosedError, nerr.ConnectionDrainingError, nerr.OutboundBufferLimitError)
+
+
+def _pack(value: bytes, ttl: float | None) -> bytes:
+    exp = time.time() + ttl if ttl else None
+    data: bytes = msgpack.packb({"v": value, "exp": exp}, use_bin_type=True)
+    return data
+
+
+def _unpack(raw: bytes) -> tuple[bytes, float | None]:
+    d = msgpack.unpackb(raw, raw=False)
+    return d["v"], d["exp"]
+
+
+def _expired(exp: float | None) -> bool:
+    return exp is not None and exp <= time.time()
+
+
+class _NatsSub(Subscription):
+    def __init__(self, sub: Any) -> None:
+        self._sub = sub
+        self._done = False
+
+    async def unsubscribe(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        with contextlib.suppress(Exception):
+            await self._sub.unsubscribe()
+
+
+class _NatsWatch(Subscription):
+    def __init__(self, transport: NatsTransport, pattern: str, handler: KVHandler) -> None:
+        self.transport = transport
+        self.pattern = pattern
+        self.handler = handler
+        self.task: asyncio.Task[None] | None = None
+        self.watcher: Any = None
+        self.live: dict[str, int] = {}
+        self.timers: dict[str, asyncio.TimerHandle] = {}
+        self._queue: asyncio.Queue[tuple[str, bytes | None]] = asyncio.Queue()
+        self._deliver_task: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        kv = await self.transport._kv()
+        self.watcher = await kv.watch(self.pattern)
+        loop = asyncio.get_running_loop()
+        self.task = loop.create_task(self._run())
+        self._deliver_task = loop.create_task(self._deliver())
+
+    async def _deliver(self) -> None:
+        while True:
+            key, value = await self._queue.get()
+            try:
+                await self.handler(key, value)
+            except Exception:
+                log.exception("KV watch handler failed for %s", key)
+
+    def _expire(self, key: str, revision: int) -> None:
+        if self.live.get(key) == revision:
+            del self.live[key]
+            self._queue.put_nowait((key, None))
+
+    async def _run(self) -> None:
+        async for entry in self.watcher:
+            if entry is None:
+                continue  # end of the initial values
+            key = entry.key
+            timer = self.timers.pop(key, None)
+            if timer is not None:
+                timer.cancel()
+            if entry.operation in ("DEL", "PURGE") or entry.value is None:
+                if self.live.pop(key, None) is not None:
+                    self._queue.put_nowait((key, None))
+                continue
+            try:
+                value, exp = _unpack(entry.value)
+            except Exception:
+                log.warning("undecodable KV entry %s", key)
+                continue
+            if _expired(exp):
+                if self.live.pop(key, None) is not None:
+                    self._queue.put_nowait((key, None))
+                continue
+            self.live[key] = entry.revision
+            self._queue.put_nowait((key, value))
+            if exp is not None:
+                delay = max(0.0, exp - time.time())
+                self.timers[key] = asyncio.get_running_loop().call_later(
+                    delay, self._expire, key, entry.revision
+                )
+
+    async def unsubscribe(self) -> None:
+        for timer in self.timers.values():
+            timer.cancel()
+        for task in (self.task, self._deliver_task):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+        if self.watcher is not None:
+            with contextlib.suppress(Exception):
+                await self.watcher.stop()
+        self.transport._watches.discard(self)
+
+
+class NatsTransport(Transport):
+    """Transport over a NATS server (``nats://host:4222``)."""
+
+    def __init__(
+        self,
+        url: str = "nats://127.0.0.1:4222",
+        *,
+        bucket: str = DEFAULT_BUCKET,
+        name: str | None = None,
+        reconnect_wait: float = 0.5,
+        connect_timeout: float = 2.0,
+    ) -> None:
+        self.url = url
+        self.bucket = bucket
+        self.name = name
+        self.reconnect_wait = reconnect_wait
+        self.connect_timeout = connect_timeout
+        self._nc: Client | None = None
+        self._kv_obj: Any = None
+        self._kv_lock = asyncio.Lock()
+        self._listeners: list[ConnectionListener] = []
+        self._watches: set[_NatsWatch] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._closed = False
+
+    # -- lifecycle --------------------------------------------------------------------
+
+    async def connect(self) -> None:
+        if self._nc is not None:
+            return
+        if self._closed:
+            raise TransportClosed("transport closed")
+        try:
+            self._nc = await nats.connect(
+                self.url,
+                name=self.name or "statemachine-dist",
+                allow_reconnect=True,
+                max_reconnect_attempts=-1,
+                reconnect_time_wait=self.reconnect_wait,
+                connect_timeout=self.connect_timeout,
+                ping_interval=2,
+                max_outstanding_pings=2,
+                disconnected_cb=self._on_disconnected,
+                reconnected_cb=self._on_reconnected,
+                error_cb=self._on_error,
+            )
+        except Exception as err:
+            raise TransportClosed(f"cannot connect to {self.url}: {err}") from err
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for w in list(self._watches):
+            await w.unsubscribe()
+        for t in list(self._tasks):
+            t.cancel()
+        if self._nc is not None:
+            with contextlib.suppress(Exception):
+                await self._nc.close()
+
+    @property
+    def connected(self) -> bool:
+        return self._nc is not None and self._nc.is_connected and not self._closed
+
+    def add_connection_listener(self, listener: ConnectionListener) -> None:
+        self._listeners.append(listener)
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _on_disconnected(self) -> None:
+        if self._closed:
+            return
+        log.warning("disconnected from %s", self.url)
+        for listener in list(self._listeners):
+            self._spawn(listener(False))
+
+    async def _on_reconnected(self) -> None:
+        log.info("reconnected to %s", self.url)
+        for listener in list(self._listeners):
+            self._spawn(listener(True))
+
+    async def _on_error(self, err: Exception) -> None:
+        if not self._closed:
+            log.debug("nats error: %s", err)
+
+    @property
+    def nc(self) -> Client:
+        if self._nc is None or self._closed:
+            raise TransportClosed("not connected")
+        return self._nc
+
+    # -- pub/sub ----------------------------------------------------------------------
+
+    async def publish(self, subject: str, data: bytes) -> None:
+        try:
+            await self.nc.publish(subject, data)
+        except _CLOSED as err:
+            raise TransportClosed(str(err)) from err
+        except nerr.Error as err:
+            raise TransportError(str(err)) from err
+
+    async def subscribe(self, pattern: str, handler: Handler) -> Subscription:
+        async def cb(msg: Msg) -> None:
+            try:
+                await handler(msg.subject, msg.data)
+            except Exception:
+                log.exception("subscription handler failed on %s", msg.subject)
+
+        try:
+            sub = await self.nc.subscribe(pattern, cb=cb, pending_msgs_limit=1_000_000)
+        except nerr.Error as err:
+            raise TransportError(str(err)) from err
+        return _NatsSub(sub)
+
+    # -- request/reply ----------------------------------------------------------------
+
+    async def request(self, subject: str, data: bytes, timeout: float) -> bytes:
+        try:
+            msg = await self.nc.request(subject, data, timeout=timeout)
+        except nerr.NoRespondersError as err:
+            raise NoResponders(subject) from err
+        except nerr.TimeoutError as err:
+            raise TransportTimeout(subject) from err
+        except (*_CLOSED, nerr.ConnectionReconnectingError) as err:
+            raise TransportClosed(str(err)) from err
+        except nerr.Error as err:
+            raise TransportError(str(err)) from err
+        return bytes(msg.data)
+
+    async def serve(self, subject: str, handler: RequestHandler) -> Subscription:
+        async def respond(msg: Msg) -> None:
+            try:
+                reply = await handler(msg.subject, msg.data)
+            except Exception:
+                log.exception("request handler failed on %s", msg.subject)
+                return
+            with contextlib.suppress(nerr.Error):
+                await msg.respond(reply)
+
+        async def cb(msg: Msg) -> None:
+            self._spawn(respond(msg))  # tasks start in arrival order
+
+        try:
+            sub = await self.nc.subscribe(subject, queue="smd", cb=cb)
+        except nerr.Error as err:
+            raise TransportError(str(err)) from err
+        return _NatsSub(sub)
+
+    # -- KV ---------------------------------------------------------------------------
+
+    async def _kv(self) -> Any:
+        if self._kv_obj is not None:
+            return self._kv_obj
+        async with self._kv_lock:
+            if self._kv_obj is None:
+                js = self.nc.jetstream()
+                try:
+                    self._kv_obj = await js.key_value(self.bucket)
+                except jerr.BucketNotFoundError:
+                    self._kv_obj = await js.create_key_value(bucket=self.bucket, history=1)
+                except (jerr.ServiceUnavailableError, nerr.NoRespondersError) as err:
+                    raise TransportError(
+                        "the NATS server has no JetStream: start it with `nats-server -js`"
+                    ) from err
+        return self._kv_obj
+
+    async def _raw_get(self, key: str) -> tuple[bytes, float | None, int] | None:
+        kv = await self._kv()
+        try:
+            entry = await kv.get(key)
+        except (jerr.KeyNotFoundError, jerr.KeyDeletedError):
+            return None
+        if entry.value is None:
+            return None
+        value, exp = _unpack(entry.value)
+        return value, exp, entry.revision
+
+    async def kv_put(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        kv = await self._kv()
+        try:
+            rev: int = await kv.put(key, _pack(value, ttl))
+        except nerr.Error as err:
+            raise TransportError(str(err)) from err
+        return rev
+
+    async def kv_create(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        kv = await self._kv()
+        try:
+            rev: int = await kv.create(key, _pack(value, ttl))
+            return rev
+        except jerr.KeyWrongLastSequenceError:
+            pass
+        except jerr.APIError as err:
+            if "wrong last sequence" not in str(err).lower():
+                raise TransportError(str(err)) from err
+        current = await self._raw_get(key)
+        if current is not None and not _expired(current[1]):
+            raise KeyExists(key)
+        if current is None:
+            return await self.kv_create(key, value, ttl)
+        return await self.kv_update(key, value, current[2], ttl, _allow_expired=True)
+
+    async def kv_update(
+        self,
+        key: str,
+        value: bytes,
+        revision: int,
+        ttl: float | None = None,
+        _allow_expired: bool = False,
+    ) -> int:
+        kv = await self._kv()
+        if not _allow_expired:
+            current = await self._raw_get(key)
+            if current is None or _expired(current[1]):
+                raise KeyExists(key)
+        try:
+            rev: int = await kv.update(key, _pack(value, ttl), last=revision)
+        except (jerr.KeyWrongLastSequenceError, jerr.APIError) as err:
+            raise KeyExists(key) from err
+        return rev
+
+    async def kv_get(self, key: str) -> KVEntry | None:
+        current = await self._raw_get(key)
+        if current is None or _expired(current[1]):
+            return None
+        return KVEntry(key, current[0], current[2])
+
+    async def kv_delete(self, key: str, revision: int | None = None) -> None:
+        kv = await self._kv()
+        if revision is not None:
+            current = await self._raw_get(key)
+            if current is None or _expired(current[1]):
+                return
+            try:
+                await kv.delete(key, last=revision)
+            except (jerr.KeyWrongLastSequenceError, jerr.APIError) as err:
+                raise KeyExists(key) from err
+            return
+        if await self._raw_get(key) is None:
+            return
+        try:
+            await kv.delete(key)
+        except nerr.Error as err:
+            raise TransportError(str(err)) from err
+
+    async def kv_watch(self, pattern: str, handler: KVHandler) -> Subscription:
+        watch = _NatsWatch(self, pattern, handler)
+        await watch.start()
+        self._watches.add(watch)
+        return watch

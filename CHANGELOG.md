@@ -25,3 +25,11 @@
   machine for blocking drivers, heartbeats, snapshots, debug loop-lag watchdog.
 - `Tree.local`, `testing.py` fixtures (`tree`, `tree_factory`, `FakeInstrument`,
   `kill`/`revive`/`disconnect`/`settle`), example lab, hypothesis property test.
+
+### Phase 2 — NATS transport
+- `NatsTransport`: core NATS pub/sub and request/reply, JetStream KV with emulated per-key
+  TTL; passes the transport conformance suite.
+- `statemachine-dist run FILE --domain D --bus URL` and `deploy.yaml` loading.
+- Request subjects moved to `smd.<domain>._rpc.<name>.*` (decision D14); the memory
+  transport now mirrors NATS's "a plain subscriber swallows requests" semantics.
+- The example-lab integration tests run in-process and split across three OS processes.

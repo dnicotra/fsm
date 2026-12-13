@@ -226,3 +226,20 @@ async def test_close_is_idempotent(transport_factory: TransportFactory) -> None:
     await a.close()
     await a.close()
     assert not a.connected
+
+
+async def test_plain_subscriber_is_not_a_server(transport_factory: TransportFactory) -> None:
+    """A subscription matching a request subject swallows the request (NATS semantics):
+    the request times out rather than failing with NoResponders."""
+    a = await transport_factory()
+    b = await transport_factory()
+    got: list[str] = []
+
+    async def h(subject: str, data: bytes) -> None:
+        got.append(subject)
+
+    await b.subscribe("svc.watch.>", h)
+    await asyncio.sleep(0.05)
+    with pytest.raises(TransportTimeout):
+        await a.request("svc.watch.cmd", b"", timeout=0.2)
+    await until(lambda: got == ["svc.watch.cmd"])

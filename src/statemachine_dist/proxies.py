@@ -118,9 +118,19 @@ def expand_names(pattern: str) -> list[str]:
 
 
 def subject_base(full: str) -> str:
-    """Internal subject prefix of a machine (never shown to users)."""
+    """Internal subject prefix of a machine's publications (never shown to users)."""
     domain, name = split_name(full)
     return f"smd.{domain}.{name}"
+
+
+def rpc_subject(full: str, kind: str) -> str:
+    """Subject of a machine's ``cmd`` / ``snapshot`` service.
+
+    Kept outside ``smd.<domain>.<name>.>`` so that a proxy's subscription to the
+    publications never counts as a responder (see decisions.md, D14).
+    """
+    domain, name = split_name(full)
+    return f"smd.{domain}._rpc.{name}.{kind}"
 
 
 def state_matches(state: str, wanted: str) -> bool:
@@ -250,7 +260,7 @@ class RemoteMachine:
                 self._resync_again = False
                 try:
                     data = await self.directory.transport.request(
-                        subject_base(self.name) + ".snapshot",
+                        rpc_subject(self.name, "snapshot"),
                         encode(SnapshotRequest(machine=self.name, with_meta=self.meta is None)),
                         timeout=SNAPSHOT_TIMEOUT,
                     )
@@ -365,7 +375,7 @@ class RemoteMachine:
             raise MachineDead(f"{self.name} is DEAD")
         try:
             data = await self.directory.transport.request(
-                subject_base(self.name) + ".cmd", encode(cmd), timeout=timeout
+                rpc_subject(self.name, "cmd"), encode(cmd), timeout=timeout
             )
         except (NoResponders, TransportClosed) as err:
             self.mark_dead(f"command failed: {type(err).__name__}")
