@@ -123,6 +123,366 @@ async def _run(
         await runtime.stop()
 
 
+# -- client commands --------------------------------------------------------------------------
+
+UserOpt = Annotated[
+    str | None,
+    typer.Option("--as", envvar="SMD_USER", help="Act as this user (default user@host)."),
+]
+TimeoutOpt = Annotated[float, typer.Option("--timeout", help="Command timeout in seconds.")]
+JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output.")]
+WaitOpt = Annotated[
+    float, typer.Option("--wait", help="Seconds to listen for heartbeats before answering.")
+]
+
+
+def _parse_value(raw: str) -> Any:
+    """``12`` -> 12, ``1.5`` -> 1.5, ``true`` -> True, ``null`` -> None, else the string."""
+    import json
+
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw
+
+
+def _split_param(target: str) -> tuple[str, str | None]:
+    """``PSU::PowerSupply.v_set`` -> (``PSU::PowerSupply``, ``v_set``)."""
+    if "::" not in target:
+        raise typer.BadParameter(f"machine names look like DOMAIN::Name, got {target!r}")
+    domain, rest = target.split("::", 1)
+    name, _, param = rest.partition(".")
+    return f"{domain}::{name}", param or None
+
+
+def _client(bus: str, user: str | None, fn: Any) -> Any:
+    """Run ``await fn(tree)`` against a connected client tree; errors exit with code 1."""
+    from .errors import DistError
+    from .tree import Tree
+
+    async def go() -> Any:
+        tree = Tree.connect(bus, user=user)
+        try:
+            await tree.start()
+            return await fn(tree)
+        finally:
+            await tree.close()
+
+    _setup_logging("WARNING")
+    try:
+        return asyncio.run(go())
+    except (DistError, TimeoutError, ExceptionGroup) as err:
+        typer.echo(f"error: {type(err).__name__}: {err}", err=True)
+        raise typer.Exit(1) from err
+    except Exception as err:  # TransitionNotAllowed and friends
+        from statemachine.exceptions import StateMachineError
+
+        if isinstance(err, StateMachineError):
+            typer.echo(f"error: {type(err).__name__}: {err}", err=True)
+            raise typer.Exit(1) from err
+        raise
+
+
+def _fmt_value(value: Any, unit: str | None) -> str:
+    if isinstance(value, float):
+        text = f"{value:.6g}"
+    else:
+        text = repr(value) if isinstance(value, str) else str(value)
+    return f"{text} {unit}" if unit else text
+
+
+@app.command("tree")
+def tree_cmd(bus: BusOpt = DEFAULT_BUS, wait: WaitOpt = 1.5, as_json: JsonOpt = False) -> None:
+    """Show the live tree: state, owner, DEAD, excluded, manual."""
+
+    async def fn(tree: Any) -> Any:
+        names = await tree.names(wait=wait)
+        handles = {n: await tree.get(n) for n in names}
+        children: dict[str, list[str]] = {}
+        for n, h in handles.items():
+            children[n] = list(h.meta.children) if h.meta else []
+        child_set = {c for cs in children.values() for c in cs}
+        roots = [n for n in names if n not in child_set]
+        if as_json:
+            import json
+
+            typer.echo(
+                json.dumps(
+                    {
+                        n: {
+                            "state": h.state,
+                            "owner": h.owner,
+                            "manual": h.remote.manual,
+                            "excluded": list(h.remote.excluded),
+                            "children": children[n],
+                        }
+                        for n, h in handles.items()
+                    },
+                    indent=2,
+                )
+            )
+            return
+
+        def line(n: str, excluded: bool) -> str:
+            h = handles.get(n)
+            bits = [n, h.state if h else "DEAD"]
+            if h is not None and h.owner:
+                bits.append(f"owner={h.owner}")
+            if h is not None and h.remote.manual:
+                bits.append("MANUAL")
+            if excluded:
+                bits.append("(excluded)")
+            return "  ".join(bits)
+
+        def render(n: str, prefix: str, last: bool, excluded: bool, path: set[str]) -> None:
+            typer.echo(prefix + ("└─ " if last else "├─ ") + line(n, excluded))
+            if n in path:
+                return
+            kids = children.get(n, [])
+            ex = set(handles[n].remote.excluded) if n in handles else set()
+            for i, k in enumerate(kids):
+                render(
+                    k, prefix + ("   " if last else "│  "), i == len(kids) - 1, k in ex, path | {n}
+                )
+
+        for r in roots:
+            typer.echo(line(r, False))
+            kids = children.get(r, [])
+            ex = set(handles[r].remote.excluded)
+            for i, k in enumerate(kids):
+                render(k, "", i == len(kids) - 1, k in ex, {r})
+
+    _client(bus, None, fn)
+
+
+@app.command()
+def send(
+    machine: Annotated[str, typer.Argument(help="DOMAIN::Name")],
+    event: Annotated[str, typer.Argument(help="Event to send")],
+    args: Annotated[list[str] | None, typer.Argument(help="key=value event arguments")] = None,
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+    timeout: TimeoutOpt = 5.0,
+) -> None:
+    """Send EVENT to MACHINE and print its new state."""
+    kwargs: dict[str, Any] = {}
+    for item in args or []:
+        key, sep, raw = item.partition("=")
+        if not sep:
+            raise typer.BadParameter(f"arguments look like key=value, got {item!r}")
+        kwargs[key] = _parse_value(raw)
+
+    async def fn(tree: Any) -> None:
+        handle = await tree.get(machine)
+        typer.echo(await handle.send(event, timeout=timeout, **kwargs))
+
+    _client(bus, user, fn)
+
+
+@app.command()
+def get(
+    target: Annotated[str, typer.Argument(help="DOMAIN::Name or DOMAIN::Name.param")],
+    bus: BusOpt = DEFAULT_BUS,
+    as_json: JsonOpt = False,
+) -> None:
+    """Print a machine's state and parameters, or one parameter's value."""
+    name, param = _split_param(target)
+
+    async def fn(tree: Any) -> None:
+        import json
+
+        h = await tree.get(name)
+        units = {p.name: p.unit for p in h.meta.params} if h.meta else {}
+        if param:
+            pv = h.params[param]
+            if as_json:
+                typer.echo(json.dumps({"value": pv.value, "quality": pv.quality}))
+            else:
+                q = "" if pv.quality == "ok" else f"  [{pv.quality}]"
+                typer.echo(_fmt_value(pv.value, units.get(param)) + q)
+            return
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    {
+                        "state": h.state,
+                        "owner": h.owner,
+                        "allowed_events": h.allowed_events,
+                        "params": {
+                            p.name: {"value": p.value, "quality": p.quality} for p in h.params
+                        },
+                    }
+                )
+            )
+            return
+        typer.echo(f"{name}  {h.state}" + (f"  owner={h.owner}" if h.owner else ""))
+        if h.allowed_events:
+            typer.echo(f"  events: {', '.join(h.allowed_events)}")
+        for p in h.params:
+            q = "" if p.quality == "ok" else f"  [{p.quality}]"
+            typer.echo(f"  {p.name} = {_fmt_value(p.value, units.get(p.name))}{q}")
+
+    _client(bus, None, fn)
+
+
+@app.command("set")
+def set_cmd(
+    target: Annotated[str, typer.Argument(help="DOMAIN::Name.param")],
+    value: Annotated[str, typer.Argument(help="New value (JSON or plain text)")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+    timeout: TimeoutOpt = 5.0,
+) -> None:
+    """Write a Setting; prints the accepted value."""
+    name, param = _split_param(target)
+    if param is None:
+        raise typer.BadParameter("give MACHINE.param")
+
+    async def fn(tree: Any) -> None:
+        h = await tree.get(name)
+        typer.echo(await h.params[param].set(_parse_value(value), timeout=timeout))
+
+    _client(bus, user, fn)
+
+
+@app.command()
+def watch(
+    pattern: Annotated[str, typer.Argument(help="Glob on machine names, e.g. 'PSU::*'")] = "*",
+    bus: BusOpt = DEFAULT_BUS,
+    count: Annotated[int | None, typer.Option("--count", help="Stop after N lines.")] = None,
+    duration: Annotated[
+        float | None, typer.Option("--duration", help="Stop after S seconds.")
+    ] = None,
+    wait: WaitOpt = 1.5,
+) -> None:
+    """Stream transitions and parameter changes."""
+    import fnmatch
+    import time as _time
+
+    async def fn(tree: Any) -> None:
+        done = asyncio.Event()
+        printed = 0
+
+        def emit(text: str) -> None:
+            nonlocal printed
+            stamp = _time.strftime("%H:%M:%S")
+            typer.echo(f"{stamp} {text}")
+            printed += 1
+            if count is not None and printed >= count:
+                done.set()
+
+        def on_change(remote: Any, kind: str) -> None:
+            if not fnmatch.fnmatchcase(remote.name, pattern):
+                return
+            if kind == "state":
+                tr = remote.last_transition
+                how = f" ({tr.source} -> {tr.event})" if tr and tr.event else ""
+                who = f" by {tr.sender}" if tr and tr.sender else ""
+                emit(f"{remote.name} {remote.state}{how}{who}")
+            elif kind == "param":
+                emit_params(remote)
+            elif kind in ("dead", "resync"):
+                emit(f"{remote.name} {remote.state}")
+
+        last: dict[tuple[str, str], Any] = {}
+
+        def emit_params(remote: Any) -> None:
+            for name, pv in remote.params.items():
+                key = (remote.name, name)
+                cur = (pv.value, pv.quality)
+                if last.get(key) != cur:
+                    last[key] = cur
+                    q = "" if pv.quality == "ok" else f" [{pv.quality}]"
+                    emit(f"{remote.name}.{name} = {pv.value!r}{q}")
+
+        names = [n for n in await tree.names(wait=wait) if fnmatch.fnmatchcase(n, pattern)]
+        for n in names:
+            r = (await tree.get(n)).remote
+            for name, pv in r.params.items():
+                last[(n, name)] = (pv.value, pv.quality)
+        tree.directory.add_listener(on_change)
+        try:
+            await asyncio.wait_for(done.wait(), duration)
+        except TimeoutError:
+            pass
+
+    _client(bus, None, fn)
+
+
+@app.command()
+def take(
+    machine: Annotated[str, typer.Argument(help="DOMAIN::Name")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+    ttl: Annotated[float, typer.Option("--ttl", help="Lease duration (not renewed).")] = 600.0,
+    force: Annotated[bool, typer.Option("--force", help="Take it from its owner.")] = False,
+) -> None:
+    """Take ownership of MACHINE (and its children) for --ttl seconds."""
+
+    async def fn(tree: Any) -> None:
+        who = user or tree.user
+        await tree.ownership.take(machine, who, force=force, renew=False, ttl=ttl)
+        await tree._wait_owner(machine, lambda o: o == who, 3.0)
+        typer.echo(f"{machine} owned by {who} for {ttl:g} s")
+
+    _client(bus, user, fn)
+
+
+@app.command()
+def release(
+    machine: Annotated[str, typer.Argument(help="DOMAIN::Name")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+    force: Annotated[bool, typer.Option("--force", help="Release someone else's lease.")] = False,
+) -> None:
+    """Release ownership of MACHINE."""
+
+    async def fn(tree: Any) -> None:
+        await tree.release(machine, user, force=force)
+        typer.echo(f"{machine} released")
+
+    _client(bus, user, fn)
+
+
+@app.command()
+def exclude(
+    parent: Annotated[str, typer.Argument(help="DOMAIN::Name of the parent")],
+    child: Annotated[str, typer.Argument(help="DOMAIN::Name of the child")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+) -> None:
+    """Exclude CHILD from PARENT (ignored by its rules, gets no commands from it)."""
+    _client(bus, user, lambda tree: tree.exclude(parent, child))
+    typer.echo(f"{child} excluded from {parent}")
+
+
+@app.command()
+def include(
+    parent: Annotated[str, typer.Argument(help="DOMAIN::Name of the parent")],
+    child: Annotated[str, typer.Argument(help="DOMAIN::Name of the child")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+) -> None:
+    """Include CHILD in PARENT again."""
+    _client(bus, user, lambda tree: tree.include(parent, child))
+    typer.echo(f"{child} included in {parent}")
+
+
+@app.command()
+def manual(
+    machine: Annotated[str, typer.Argument(help="DOMAIN::Name")],
+    on: Annotated[
+        bool,
+        typer.Argument(help="on/off", parser=lambda v: v.lower() in ("on", "1", "true", "yes")),
+    ] = True,
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+) -> None:
+    """Put MACHINE in manual mode (it ignores its parent's commands), or back."""
+    _client(bus, user, lambda tree: tree.set_manual(machine, on))
+    typer.echo(f"{machine} manual mode {'on' if on else 'off'}")
+
+
 def main() -> None:
     """Console-script entry point."""
     app()

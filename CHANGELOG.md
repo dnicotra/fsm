@@ -44,3 +44,13 @@
   cuts (per-process TCP relays); checks the DEAD deadline, convergence within 2 s and that no
   rule fires on stale state (with a deterministic phase and a positive control).
 - Example coordinator made idempotent across restarts.
+
+### Phase 4 — ownership and CLI
+- Ownership leases in the `smd_owners` KV bucket (renewed by the holder, expiring after
+  a crash), propagation down `Child` links, `NotOwner` for commands and Setting writes,
+  forced takes (logged), include/exclude (excluded children leave the parent's ownership
+  tree, its rules and its commands), manual mode.
+- `kv_watch` returns once the current entries are delivered; taking a lease checks the
+  ancestor chain with fresh KV reads.
+- CLI: `tree`, `send`, `get`, `set`, `watch`, `take`, `release`, `include`, `exclude`,
+  `manual`, with smoke tests against the multi-process NATS lab.

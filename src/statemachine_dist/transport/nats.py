@@ -83,6 +83,7 @@ class _NatsWatch(Subscription):
         self.timers: dict[str, asyncio.TimerHandle] = {}
         self._queue: asyncio.Queue[tuple[str, bytes | None]] = asyncio.Queue()
         self._deliver_task: asyncio.Task[None] | None = None
+        self.synced = asyncio.Event()
 
     async def start(self) -> None:
         kv = await self.transport._kv()
@@ -94,6 +95,9 @@ class _NatsWatch(Subscription):
     async def _deliver(self) -> None:
         while True:
             key, value = await self._queue.get()
+            if key == "":
+                self.synced.set()
+                continue
             try:
                 await self.handler(key, value)
             except Exception:
@@ -107,7 +111,8 @@ class _NatsWatch(Subscription):
     async def _run(self) -> None:
         async for entry in self.watcher:
             if entry is None:
-                continue  # end of the initial values
+                self._queue.put_nowait(("", None))  # end of the initial values
+                continue
             key = entry.key
             timer = self.timers.pop(key, None)
             if timer is not None:
@@ -400,4 +405,8 @@ class NatsTransport(Transport):
         watch = _NatsWatch(self, pattern, handler)
         await watch.start()
         self._watches.add(watch)
+        try:
+            await asyncio.wait_for(watch.synced.wait(), 5.0)
+        except TimeoutError:
+            log.warning("KV watch %s: initial values not received in time", pattern)
         return watch

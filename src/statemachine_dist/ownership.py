@@ -122,6 +122,25 @@ class Ownership:
             current = link.parent
         return None
 
+    async def fresh_effective_owner(self, machine: str) -> str | None:
+        """Like :meth:`effective_owner`, but reading the KV store instead of the cached
+        table (used before taking a lease)."""
+        seen: set[str] = set()
+        current: str | None = machine
+        while current is not None and current not in seen:
+            seen.add(current)
+            entry = await self.transport.kv_get(lease_key(current))
+            if entry is not None:
+                return decode(Lease, entry.value).user
+            link_entry = await self.transport.kv_get(parent_key(current))
+            if link_entry is None:
+                return None
+            link = decode(ParentLink, link_entry.value)
+            if link.excluded:
+                return None
+            current = link.parent
+        return None
+
     def parent_of(self, machine: str) -> str | None:
         """Parent machine name, if any."""
         link = self.links.get(machine)
@@ -171,7 +190,7 @@ class Ownership:
         :meth:`release`; otherwise it simply expires after ``ttl``.
         """
         ttl = ttl or self.lease_ttl
-        current = self.effective_owner(machine)
+        current = await self.fresh_effective_owner(machine)
         if current is not None and current != user and not force:
             raise NotOwner(f"{machine} is owned by {current}")
         key = lease_key(machine)

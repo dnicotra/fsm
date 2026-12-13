@@ -88,8 +88,12 @@ class _Watch(Subscription):
         self.pattern = pattern
         self.inner = _Sub(owner, pattern, self._deliver)
         self.handler = handler
+        self.synced: asyncio.Event | None = asyncio.Event()
 
     async def _deliver(self, key: str, data: bytes) -> None:
+        if key == "" and self.synced is not None:
+            self.synced.set()
+            return
         await self.handler(key, data if data else None)
 
     def push(self, key: str, value: bytes | None) -> None:
@@ -333,4 +337,7 @@ class MemoryTransport(Transport):
             item = self.bus._live(key)
             if item is not None and subject_matches(pattern, key):
                 watch.push(key, item.value)
+        watch.inner.queue.put_nowait(("", b""))  # sentinel: initial entries delivered
+        assert watch.synced is not None
+        await watch.synced.wait()
         return watch

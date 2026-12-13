@@ -142,4 +142,5 @@ class Transport(abc.ABC):
     @abc.abstractmethod
     async def kv_watch(self, pattern: str, handler: KVHandler) -> Subscription:
         """Call ``handler`` for every live key matching ``pattern`` now, then for every
-        change (put, delete, expiry)."""
+        change (put, delete, expiry). Returns only once the current entries have been
+        delivered to ``handler``."""

@@ -243,3 +243,17 @@ async def test_plain_subscriber_is_not_a_server(transport_factory: TransportFact
     with pytest.raises(TransportTimeout):
         await a.request("svc.watch.cmd", b"", timeout=0.2)
     await until(lambda: got == ["svc.watch.cmd"])
+
+
+async def test_kv_watch_returns_after_initial_values(transport_factory: TransportFactory) -> None:
+    a = await transport_factory()
+    b = await transport_factory()
+    for i in range(20):
+        await a.kv_put(f"init.k{i}", b"x")
+    seen: list[str] = []
+
+    async def h(key: str, value: bytes | None) -> None:
+        seen.append(key)
+
+    await b.kv_watch("init.>", h)
+    assert sorted(seen) == sorted(f"init.k{i}" for i in range(20))  # no waiting needed
