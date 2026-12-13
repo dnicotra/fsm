@@ -395,6 +395,8 @@ def watch(
 
         def emit(text: str) -> None:
             nonlocal printed
+            if count is not None and printed >= count:
+                return
             stamp = _time.strftime("%H:%M:%S")
             typer.echo(f"{stamp} {text}")
             printed += 1

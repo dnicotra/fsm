@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --group docs --no-project mkdocs build --strict
+      - run: uv run --only-group docs mkdocs build --strict
 
   test:
     runs-on: ubuntu-latest

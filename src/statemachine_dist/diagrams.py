@@ -21,11 +21,9 @@ __all__ = ["graphviz_available", "machine_diagram", "tree_dot", "tree_mermaid", 
 
 def graphviz_available() -> bool:
     """Whether pydot and the Graphviz ``dot`` binary are both installed."""
-    try:
-        import pydot  # type: ignore[import-not-found]  # noqa: F401
-    except ImportError:
-        return False
-    return shutil.which("dot") is not None
+    import importlib.util
+
+    return importlib.util.find_spec("pydot") is not None and shutil.which("dot") is not None
 
 
 def machine_diagram(spec: MachineSpec, fmt: str) -> str:
