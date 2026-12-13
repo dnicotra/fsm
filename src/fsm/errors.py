@@ -1,0 +1,89 @@
+"""Exceptions raised by fsm.
+
+Transition rejections keep the library's own type,
+:class:`statemachine.exceptions.TransitionNotAllowed`, so user code catches the same
+exception whether the target machine is local or remote.
+"""
+
+from __future__ import annotations
+
+from statemachine.exceptions import TransitionNotAllowed
+
+__all__ = [
+    "CommandRejected",
+    "CommandTimeout",
+    "DistError",
+    "MachineDead",
+    "NoResponders",
+    "NotOwner",
+    "RemoteError",
+    "RuleLoopError",
+    "SettingRejected",
+    "TransitionNotAllowed",
+    "TransportClosed",
+    "TransportError",
+    "TransportTimeout",
+    "UnknownMachine",
+]
+
+
+class DistError(Exception):
+    """Base class for every fsm specific error."""
+
+
+class TransportError(DistError):
+    """A transport operation failed."""
+
+
+class TransportTimeout(TransportError):
+    """A request got no reply in time."""
+
+
+class NoResponders(TransportError):
+    """Nobody serves the requested subject."""
+
+
+class TransportClosed(TransportError):
+    """The transport is closed or disconnected."""
+
+
+class CommandTimeout(DistError):
+    """A command was sent but no reply arrived before the timeout."""
+
+
+class MachineDead(DistError):
+    """The target machine is DEAD (its domain stopped sending heartbeats)."""
+
+
+class UnknownMachine(DistError, KeyError):
+    """No machine with that name is known."""
+
+
+class CommandRejected(DistError):
+    """The owner side refused a command for a reason other than a disallowed transition."""
+
+
+class NotOwner(CommandRejected):
+    """The sender does not own the machine (or an ancestor that owns it)."""
+
+
+class SettingRejected(CommandRejected, ValueError):
+    """A Setting write failed validation (type, range, choices or allowed states)."""
+
+
+class RuleLoopError(DistError):
+    """Automatic (``.when``) transitions kept firing past the loop guard."""
+
+
+class RemoteError(DistError):
+    """A callback on the remote side raised an exception.
+
+    Attributes:
+        error_type: Name of the remote exception class.
+        error_msg: ``str()`` of the remote exception.
+    """
+
+    def __init__(self, error_type: str, error_msg: str) -> None:
+        super().__init__(f"{error_type}: {error_msg}")
+        self.error_type = error_type
+        self.error_msg = error_msg

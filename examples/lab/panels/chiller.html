@@ -1,0 +1,11 @@
+<!-- A free HTML panel overriding the chiller's generated one (see for="..."). -->
+<sm-panel for="TEMP::Chiller" title="Chiller (custom panel)">
+  <div class="sm-flex-row">
+    <sm-state machine="TEMP::Chiller"></sm-state>
+    <sm-value class="big" param="TEMP::Chiller.temp" format="%.2f" label="temperature"></sm-value>
+    <sm-input param="TEMP::Chiller.setpoint"></sm-input>
+  </div>
+  <sm-buttons machine="TEMP::Chiller"></sm-buttons>
+  <sm-trend params="TEMP::Chiller.temp,TEMP::Chiller.setpoint" span="10m"></sm-trend>
+  <sm-diagram machine="TEMP::Chiller"></sm-diagram>
+</sm-panel>

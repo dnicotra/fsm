@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}local — {{ title }}{% endblock %}
+{% block main %}
+<p class="sm-hint">Machines hosted by this process. Expert actions are logged.
+  <span id="flash"></span></p>
+<div id="expert" hx-get="/local/fragment" hx-trigger="every 2s [!(document.activeElement && document.activeElement.closest('#expert form'))]" hx-swap="innerHTML">
+  {% include "local_fragment.html" %}
+</div>
+<h2>Panels</h2>
+<div class="sm-grid">
+{% for name in hosted %}<sm-machine machine="{{ name }}"></sm-machine>{% endfor %}
+</div>
+{% endblock %}

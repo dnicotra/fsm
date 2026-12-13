@@ -1,144 +1,155 @@
-# fsm-server
+# fsm
 
-A server that hosts many finite-state machines. You describe each machine as a
-YAML statechart plus a few small Python functions; the server keeps thousands
-of instances of it, processes their events one at a time, fires their timers,
-remembers everything in an append-only log, and carries out their side effects
-(calling hardware, sending notifications, messaging other instances) after
-every change is safely stored.
+**A lightweight, pure-Python way to run hierarchical, distributed state machines with their
+key parameters — for when Tango Controls or EPICS is too much.**
 
-```yaml
-# machines/smart_lock/smart_lock.yaml
-machine: smart_lock
-version: 1
-initial: locked
-hooks: hooks
-
-states:
-  locked:
-    entry: [bolt_out]
-    on:
-      code_entered: { to: unlocked, guard: code_matches }
-  unlocked:
-    entry: [bolt_in]
-    after: { 30s: auto_lock }        # a durable timer
-    on:
-      auto_lock: locked
-      lock: locked
-```
+`fsm` extends [python-statemachine](https://github.com/fgmacedo/python-statemachine)
+so that state machines can run in different processes or on different PCs and coordinate
+in the style of CERN's SMI++: commands go down, states go up, and "when" rules react to
+what the children are doing. Each instrument (power supply, chiller, digitizer...) gets its
+own machine on whichever PC it is plugged into; higher-level machines coordinate them; a web
+UI gives an overview and local expert access.
 
 ```python
-# machines/smart_lock/hooks.py
-from fsm import Effect, action, guard
+from statemachine import State
+from fsm import Child, DistributedStateMachine, Monitored, Setting
 
-@guard
-def code_matches(ctx, event):
-    return event.payload.get("code") == ctx["code"]
+class PowerSupply(DistributedStateMachine, domain="PSU"):
+    off = State(initial=True); on = State(); fault = State()
 
-@action
-def bolt_out(ctx, event):
-    return ctx, [Effect.call("lock", {"bolt": "out"})]   # runs after the commit
+    switch_on  = off.to(on)
+    switch_off = on.to(off)
+    reset      = fault.to(off)
 
-@action
-def bolt_in(ctx, event):
-    return ctx, [Effect.call("lock", {"bolt": "in"})]
+    voltage = Monitored(float, unit="V", every=1.0)
+    current = Monitored(float, unit="A", every=1.0, limits=(0, 2.0))
+    v_set   = Setting(float, unit="V", range=(0, 30), allowed_in=["off", "on"])
+
+    trip = on.to(fault).when(current.above(2.0))      # automatic, rule-driven
+
+    def __init__(self, resource: str):
+        self.dev = open_visa(resource)                 # your driver
+        super().__init__()
+
+    def read_voltage(self) -> float:                   # blocking is fine: runs in a
+        return float(self.dev.query("MEAS:VOLT?"))     # worker thread, not the event loop
+
+    def read_current(self) -> float:
+        return float(self.dev.query("MEAS:CURR?"))
+
+    def write_v_set(self, value: float) -> None:
+        self.dev.write(f"VOLT {value}")
+
+
+class Measurement(DistributedStateMachine, domain="LAB"):
+    idle = State(initial=True); ready = State(); error = State()
+    psu = Child("PSU::PowerSupply")
+
+    configure = idle.to(ready)
+    recover   = error.to(idle)
+    to_error  = ready.to(error).when(psu.is_("fault") | psu.is_dead())
+
+    async def on_configure(self):
+        await self.psu.params.v_set.set(12.0)
+        await self.psu.send("switch_on")
+```
+
+The same code runs in one process (in-memory bus) or across machines (NATS), unchanged.
+
+## Quickstart
+
+Python 3.11 or later. From a clone of this repository:
+
+```console
+$ python -m venv .venv && . .venv/bin/activate
+$ pip install -e ".[nats,ui]"
+$ fsm run examples/lab/lab.py --ui
+fsm: UI on http://0.0.0.0:8080/ (local view: http://127.0.0.1:8081/local)
+fsm: hosting LAB::Measurement, PSU::PowerSupply, TEMP::Chiller, ... on memory://
+```
+
+Open <http://localhost:8080/>: the example lab's synoptic. Press **Configure**, wait for the
+chiller to become *stable*, press **Start**. The lab is simulated: no hardware needed.
+
+Then split it across processes. Start a [nats-server](https://github.com/nats-io/nats-server/releases)
+with JetStream (`nats-server -js`), and in three terminals:
+
+```console
+$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
+$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
+$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
+```
+
+and operate it from a fourth:
+
+```console
+$ fsm tree
+LAB::Measurement  idle
+├─ PSU::PowerSupply  off
+├─ TEMP::Chiller  idle
+...
+$ fsm send LAB::Measurement configure
+ready
+$ fsm watch 'TEMP::*'
+$ fsm take LAB::Measurement --as alice
+```
+
+Kill the `TEMP` process: the coordinator sees the chiller go `DEAD` within three heartbeats
+and its `.when()` rule puts it in `error`. Restart it: everything resynchronises.
+
+Or drive the tree from Python ([`examples/lab/drive.py`](examples/lab/drive.py)):
+
+```python
+from fsm import Tree
+
+async def main(bus=None):
+    tree = Tree.connect(bus) if bus else Tree.local(*lab.MACHINES)   # same code either way
+    async with tree:
+        m = await tree.get("LAB::Measurement")
+        await m.send("configure")
+        await (await tree.get("TEMP::Chiller")).wait_for("stable", timeout=15)
+        await m.send("start")
 ```
 
 ```console
-$ fsm-server --machines machines
-$ curl -X POST localhost:8000/machines/smart_lock/instances -d '{"id": "front-door", "context": {"code": "1234"}}'
-$ curl -X POST 'localhost:8000/instances/front-door/events?wait=true' -d '{"name": "code_entered", "payload": {"code": "1234"}}'
-{"event_id": "…", "status": "committed", "revision": 2, "instance": {"configuration": ["unlocked"], …}}
+$ python examples/lab/drive.py                          # everything in this process
+$ python examples/lab/drive.py nats://127.0.0.1:4222    # against the processes above
 ```
 
 ## What you get
 
-- **Statecharts**: nested states, parallel regions, final states and
-  `done.state.*` events, guards, entry, exit and transition actions, with
-  SCXML semantics. [Statechart semantics](docs/statecharts.md)
-- **Durable timers**: `after: { 48h: expire }` survives restarts, and a timer
-  that fires late, or twice, does no harm.
-- **Event sourcing**: every instance is an append-only log, replayable to any
-  revision. Snapshots are only a cache.
-- **Side effects after commit, at least once**: effects go through a
-  transactional outbox with retries and idempotency keys.
-- **Pure, testable logic**: the engine is one pure function, so a machine can be
-  unit-tested without a server. [Testing](docs/testing.md)
-- **Hardware-friendly adapters**: effect adapters drive relays, motors and
-  radios, and turn sensor input back into events. [Effects and adapters](docs/effects-and-adapters.md)
-- **HTTP and WebSocket API**, versioned machines with live migration, SQLite or
-  in-memory storage, Prometheus metrics, OpenTelemetry traces and JSON logs.
+- **It is python-statemachine.** States, transitions, guards, callbacks,
+  `TransitionNotAllowed` and diagrams keep working; without a runtime a
+  `DistributedStateMachine` behaves exactly like a `StateMachine`.
+- **Relationships**: `Child`, `Children("HV::ch{00..15}")`, `Peer`; proxies with `.state`,
+  `.is_()`, `.send()`, `.params.x.value`, `.params.x.set()`.
+- **Rules**: `.when(predicate)` makes a transition automatic; predicates compose with
+  `| & ~`, work as `cond=` guards too, and never fire on stale information.
+- **Parameters belong to machines**: `Monitored` (polled), `Setting` (validated writes).
+- **Robust distribution**: heartbeats, `DEAD`/`UNKNOWN`, sequence numbers, snapshot
+  resync, reconnection — tested by a chaos test that kills processes and cuts the network.
+- **Ownership** (SMI++ style): take/release leases, propagation down the tree,
+  include/exclude, manual mode.
+- **CLI** for everything, and a **web UI** with generated panels, per-machine layouts and
+  free HTML synoptics with hot reload — no JavaScript build step.
 
-## Quick start
-
-```console
-$ python -m venv .venv && . .venv/bin/activate
-$ pip install -e ".[test]"
-$ python -m examples.demo smart_lock          # run an example story on a fake clock
-$ fsm-server --config examples/fsm.toml       # all examples, against simulated hardware
-```
-
-Then follow [Getting started](docs/getting-started.md), which builds the smart
-lock from nothing, tests it, and drives it over HTTP.
-
-## Examples
-
-All in [`examples/`](examples/README.md), each with simulated hardware, a
-scripted story and tests:
-
-| Example | Shows |
-| --- | --- |
-| [smart_lock](examples/machines/smart_lock/smart_lock.yaml) | guards tried in order, auto-lock timer, lockout |
-| [traffic_light](examples/machines/traffic_light/traffic_light.yaml) | GPIO lamps, a push button, several timers in one state, fault mode |
-| [thermostat](examples/machines/thermostat/thermostat.yaml) | sensor readings, hysteresis, a parallel watchdog region |
-| [garage_door](examples/machines/garage_door/garage_door.yaml) | motor and limit switches, safety reversal, travel timeouts |
-| [vending_machine](examples/machines/vending_machine/vending_machine.yaml) | money in the context, hardware acknowledgements, refunds |
-| [ota_device](examples/machines/ota_device/ota_device.yaml) + [ota_campaign](examples/machines/ota_campaign/ota_campaign.yaml) | retries with backoff, rollback, instances messaging each other |
-| [order](machines/order/order.yaml) | the business-process example from the design |
+Out of scope, on purpose: free-standing datapoints, archiving, alarm management, high-rate
+DAQ, authentication. Parameters can be exported to InfluxDB or Prometheus.
 
 ## Documentation
 
-| | |
-| --- | --- |
-| [Getting started](docs/getting-started.md) | build, test and run a machine, step by step |
-| [Concepts](docs/concepts.md) | machines, instances, configurations, events, effects, revisions |
-| [Spec reference](docs/spec-reference.md) | every YAML key, shorthand and validation rule |
-| [Statechart semantics](docs/statecharts.md) | exactly what happens when an event arrives, with traces |
-| [Hooks](docs/hooks.md) | guards, actions, effects, purity, migrations |
-| [Effects and adapters](docs/effects-and-adapters.md) | the outbox, delivery guarantees, writing adapters for hardware |
-| [Runtime](docs/runtime.md) | actors, mailboxes, timers, snapshots, failures and recovery |
-| [HTTP and WebSocket API](docs/api.md) | every endpoint with requests and responses |
-| [Configuration](docs/configuration.md) | the config file, command line, stores and adapters |
-| [Python API](docs/python-api.md) | embedding the runtime and the engine in your own code |
-| [Testing](docs/testing.md) | unit, integration and property tests; the linter and replay check |
-| [Operations](docs/operations.md) | metrics, tracing, logs, deployment, upgrades, troubleshooting |
-| [Examples walkthrough](docs/examples.md) | every example with its diagram and story |
-| [Design notes](docs/design-notes.md) | decisions made while implementing [DESIGN.md](DESIGN.md) |
+[Quickstart](docs/quickstart.md) · [Concepts](docs/concepts.md) ·
+[Lab tutorial](docs/lab-tutorial.md) · [Web UI](docs/ui.md) · [CLI](docs/cli.md) ·
+[Deployment](docs/deployment.md) · [Testing](docs/testing.md) ·
+[Exporters](docs/exporters.md) · [Why not Tango or EPICS?](docs/why-not-tango-epics.md) ·
+[Design decisions](docs/notes/decisions.md) · [Changelog](CHANGELOG.md)
+
+Build the docs site with `pip install mkdocs && mkdocs build`.
 
 ## Development
 
 ```console
-$ pytest                                   # unit, integration, API and property tests
-$ fsm-lint machines examples/machines      # validate every machine module
-$ python -m examples.demo                  # run every example story
+$ uv sync --all-extras --group dev      # or: pip install -e ".[all]" pytest pytest-asyncio ...
+$ uv run pytest                         # NATS tests need nats-server on PATH (or NATS_SERVER_BIN)
+$ uv run ruff check src tests examples && uv run mypy
 ```
-
-Layout:
-
-```text
-fsm/
-  core/          definition, pure step engine, effects, Mermaid diagrams
-  modules/       YAML spec models, loader, validation, registry, fsm-lint
-  runtime/       actors, router, timers, dispatcher, migrations, replay check
-  ports/         the interfaces: store, bus, timers, placement, clock, adapters
-  adapters/      SQLite and in-memory stores, in-process bus, clocks
-  api/           HTTP and WebSocket API (Starlette)
-  observability/ Prometheus metrics, OpenTelemetry tracing, JSON logs
-  config.py      main.py
-machines/        the order machine from the design
-examples/        hardware examples: machines, simulated devices, stories
-docs/            the documentation
-tests/           core, modules, adapters, runtime, api, property, examples
-```
-
-Python 3.12 or later.

@@ -1,259 +1,128 @@
 # Concepts
 
-The vocabulary used throughout the server and these documents.
+## Machines and domains
 
-- [The one idea](#the-one-idea)
-- [Machines and modules](#machines-and-modules)
-- [States and configurations](#states-and-configurations)
-- [Instances, context and revisions](#instances-context-and-revisions)
-- [Events](#events)
-- [Transitions, guards and actions](#transitions-guards-and-actions)
-- [Effects](#effects)
-- [Timers](#timers)
-- [The log, snapshots and replay](#the-log-snapshots-and-replay)
-- [What happens to one event](#what-happens-to-one-event)
-- [Glossary](#glossary)
-
-## The one idea
-
-The engine is a single pure function:
-
-```text
-step(configuration, context, event)  →  (configuration', context', [effects])
+```python
+class PowerSupply(DistributedStateMachine, domain="PSU"):
+    ...
 ```
 
-Given which states are active, the data the instance carries and one event, it
-returns the next active states, the next data, and a list of things that
-should happen in the outside world. It does nothing else: no I/O, no clock,
-no randomness. Everything else in the server exists to feed this function
-events and to carry out its effects safely:
+`domain=` registers the machine in a domain. A domain is the unit of deployment: a
+process hosts one or more domains, and each domain publishes a heartbeat. The full name of
+a machine is `"DOMAIN::Name"`, by default `"PSU::PowerSupply"`. Use `name=` for another
+default, and `instance(cls, name=..., **kwargs)` to host several instances of a class:
 
-```mermaid
-flowchart LR
-  E[event] --> S["step (pure)"]
-  C[configuration + context] --> S
-  S --> C2[new configuration + context]
-  S --> FX[effects]
-  C2 --> LOG[(log)]
-  FX --> OUT[(outbox)]
-  OUT -->|after commit| W[outside world]
+```python
+MACHINES = [Measurement, PowerSupply,
+            *[instance(HVChannel, name=f"ch{i:02d}", channel=i) for i in range(16)]]
 ```
 
-Because the step is pure, the same inputs always give the same outputs. That
-is why a machine can be unit-tested without a server, why an instance can be
-rebuilt by replaying its events, and why a step can be retried safely.
+Without a runtime, a `DistributedStateMachine` is exactly a python-statemachine
+`StateMachine`. Hosted by a runtime it also publishes its state and parameters, serves
+commands from other processes, polls its readers and evaluates its rules.
 
-## Machines and modules
+!!! note
+    python-statemachine 3.x reserves the name `prepare`; an event cannot be called that.
 
-A **machine** is a type of state machine: a traffic light, an order, a
-thermostat. It is defined by a **module**, a folder holding:
+## Relationships
 
-| File | Required | Holds |
-| --- | --- | --- |
-| `<name>.yaml` | yes | the **spec**: states, transitions, timers ([reference](spec-reference.md)) |
-| `hooks.py` | if the spec names hooks | guards, actions and migrations in Python ([hooks](hooks.md)) |
-| `<name>.schema.json` | no | a JSON Schema for the context |
-
-The server compiles each spec and its hooks into an immutable **machine
-definition**, keyed by `(machine, version)`. Several versions of one machine
-can be loaded at once: an instance stays on the version it was created with,
-and new instances use the latest. A spec file changes only with a new version
-number; see [versioning](runtime.md#versions-and-migrations).
-
-## States and configurations
-
-States form a tree. There are four kinds:
-
-| Kind | In YAML | Meaning |
-| --- | --- | --- |
-| **atomic** | no `states` | a leaf |
-| **compound** | `states` and `initial` | exactly one child is active at a time |
-| **parallel** | `type: parallel` | every child (a **region**) is active at once |
-| **final** | `final: true` | a leaf that marks its parent as done |
-
-The **configuration** is the set of active states: each active leaf plus all
-its ancestors. In the order machine from the design,
-
-```text
-open                       fulfilment (parallel)
- ├─ draft                   ├─ payment
- └─ submitted               │   ├─ pending
-                            │   └─ settled (final)
-completed (final) …         └─ shipping
-                                ├─ packing
-                                ├─ in_transit
-                                └─ delivered (final)
+```python
+class Measurement(DistributedStateMachine, domain="LAB"):
+    psu     = Child("PSU::PowerSupply")
+    chans   = Children("HV::ch{00..15}")       # brace expansion, also {a,b,c}
+    chiller = Peer("TEMP::Chiller")            # read-only view
 ```
 
-a new order's configuration is `{open, draft}`; an approved, paid order on its
-way is `{fulfilment, payment, settled, shipping, in_transit}`. A configuration
-always obeys three rules, which the property tests check after every step:
-every active state's parent is active, an active compound state has exactly
-one active child, and an active parallel state has all its regions active.
+On an instance these are proxies:
 
-When a top-level final state becomes active the instance is **final**
-(`"final": true` in the API). It is never deleted, but no further event can
-change it unless a transition explicitly leads out of it, which validation
-forbids.
+| | `Child` | `Children` | `Peer` |
+|---|---|---|---|
+| `.state`, `.is_(*states)`, `.is_dead()` | ✓ | per member | ✓ |
+| `.params.x.value / .quality` | ✓ | per member | ✓ |
+| `await .send(event, **kw, timeout=5)` | ✓ | concurrent, `ExceptionGroup` on failures | — |
+| `await .params.x.set(v)` | ✓ | per member | — |
+| `.any() .all() .none() .count()`, iteration, `["ch03"]`, `.excluded` | — | ✓ | — |
 
-## Instances, context and revisions
+`.state` is the state name, or the pseudo-states `DEAD` (the domain stopped sending
+heartbeats) and `UNKNOWN` (no trusted information yet). `send` raises the library's
+`TransitionNotAllowed` when the owner side rejects the event, `MachineDead`,
+`CommandTimeout` or `NotOwner`.
 
-An **instance** is one running machine: one particular traffic light, one
-order. It has:
+## Rules: `.when()`
 
-| Field | Meaning |
-| --- | --- |
-| `id` | chosen by you or generated; instances are only ever reached by id |
-| `machine`, `version` | its definition, pinned at creation |
-| `configuration` | its active states |
-| `context` | a JSON object of data the instance carries: counters, settings, readings |
-| `revision` | how many changes it has had: 1 after creation, +1 for every accepted event |
-| `timers` | its running timers |
-
-The **context** is plain JSON. Actions return a new one; it is validated
-against the machine's JSON Schema, if it has one, after every step. When you
-create an instance, the context you pass is merged over the spec's
-`initial_context`.
-
-## Events
-
-An **event** is a named input for one instance: `submit`, `reading`,
-`door_opened`. It has a `name`, a JSON `payload`, a timestamp `ts`, and
-optionally an **idempotency key**. Sending the same key twice returns the
-first result and changes nothing, so a sender can retry safely.
-
-Events come from:
-
-- clients, over HTTP (`POST /instances/{id}/events`);
-- timers, when they fire;
-- other instances, through `Effect.send`;
-- hardware, through adapters that call `runtime.send`;
-- the engine itself: `done.state.<name>` is raised internally when a compound
-  or parallel state completes ([semantics](statecharts.md#final-states-and-done-events)).
-
-An instance processes **one event at a time, to completion**: an event and all
-the internal events it causes finish before the next event starts. Different
-instances run concurrently.
-
-Each event ends in one of these statuses:
-
-| Status | Meaning |
-| --- | --- |
-| `queued` | accepted, waiting in the instance's mailbox |
-| `committed` | processed and stored; `revision` says which revision it produced |
-| `rejected` | refused; `reason` says why (`no_transition`, `guards_failed`, `context_invalid`, `hook_error`, …) |
-| `ignored` | refused quietly: the machine has `on_unhandled: ignore`, or a timer fired after its state was left |
-| `failed` | the server itself failed (for example the database was unavailable); retry it |
-
-Rejected and ignored events are not stored in the log.
-
-## Transitions, guards and actions
-
-A **transition** says: in this state, on this event, if this guard passes, run
-these actions and go to that state.
-
-```yaml
-submit: { to: submitted, guard: has_items, actions: [stamp_submitted] }
+```python
+trip     = on.to(fault).when(current.above(2.0))
+to_error = (ready.to(error) | running.to(error)).when(
+    psu.is_("fault") | chiller.is_dead() | chans.any("tripped")
+)
+start    = ready.to(running, cond=chiller.is_("stable"))     # predicates are guards too
 ```
 
-- It can sit on any state, and applies to all its descendants: `cancel` on
-  `open` works from both `draft` and `submitted`. A transition on a deeper
-  state wins.
-- Several transitions can share an event; the first whose guard passes is
-  taken.
-- Without `to` it is **targetless**: it runs its actions and changes no state.
+`.when(predicate)` makes a transition **automatic**: it fires whenever the predicate holds
+while the machine is in one of the transition's source states. Rules are re-evaluated
+after any change of a related machine's state or parameters, of the machine's own
+parameters, and after every local transition. They are checked in declaration order, one
+firing per cycle, then re-evaluated. More than 32 automatic transitions for one trigger is a
+loop: it is logged, the machine stays where it is and automatic transitions pause until the
+next command (`RuleLoopError`).
 
-A **guard** is a Python function `(ctx, event) -> bool`. An **action** is a
-Python function `(ctx, event) -> (new_ctx, effects)`. Actions run on
-transitions and also on entering (`entry`) and leaving (`exit`) states. The
-exact order is in [statechart semantics](statecharts.md#the-order-of-actions).
+Predicates: `rel.is_(*states)`, `rel.is_dead()`, `children.any/all/none(*states)`,
+`children.count(*states) >= n`, `param.above(x) / below(x) / between(a, b) / equals(x) /
+outside_limits()` (own parameters by name, related ones as `rel.params.x`), and
+`predicate(fn, label, uses=[...])` for anything else. Compose with `|`, `&`, `~`.
 
-## Effects
+**No rule fires on stale information.** Predicates use three-valued logic: an `UNKNOWN`
+machine, or a parameter whose quality is not `ok`, makes an atom *unknown*, and `~unknown`
+is unknown too. A rule fires (and a guard passes) only on a definite *true*.
 
-An **effect** is a request for something to happen outside the instance.
-Actions return them; the engine adds timer effects. There are five kinds:
+The function form `when(transitions, predicate)` is available where the method form is not
+(transitions inside `State.Compound` bodies).
 
-| Effect | Built with | Carried out by |
-| --- | --- | --- |
-| send an event to an instance | `Effect.send(id, name, payload)` | the router |
-| notify subscribers | `Effect.notify(topic, payload)` | the event bus, and WebSocket subscribers |
-| call an outside system | `Effect.call(adapter, payload)` | the named effect adapter: hardware, email, HTTP… |
-| start a timer | (engine, from `after`) | the timer service |
-| cancel a timer | (engine, on exit) | the timer service |
+## Parameters
 
-Effects are written to an **outbox** in the same database transaction as the
-state change, and carried out only after it commits, **at least once**: a
-failure is retried with backoff, and after a crash the outbox is still there.
-Each delivery carries a stable idempotency key so the receiver can drop
-repeats. See [effects and adapters](effects-and-adapters.md).
-
-## Timers
-
-`after: { 48h: expire }` on a state starts a durable timer when the state is
-entered and cancels it when the state, or any ancestor, is exited. When it
-fires, the instance receives the event `expire`. Timers are stored, so they
-survive restarts; a timer whose state has already been left when it fires is
-ignored; and a timer that fires twice after a crash is dropped by its
-idempotency key.
-
-## The log, snapshots and replay
-
-The **log** is the source of truth. Every accepted event appends one record:
-the revision, the event, the machine version and the transitions it caused.
-A **snapshot** (configuration, context and timers at some revision) is written
-every N records and when an idle instance is unloaded; it only saves replay
-time. Loading an instance reads the latest snapshot and replays the records
-after it.
-
-So any instance can be rebuilt as it was at any revision
-(`GET /instances/{id}/at/{revision}`), its history is an audit trail, and all
-snapshots can be deleted without losing anything. `fsm-check` replays every
-instance and compares it with its snapshot, which catches hooks that are not
-deterministic.
-
-## What happens to one event
-
-```mermaid
-sequenceDiagram
-  participant C as Client
-  participant R as Router
-  participant A as Instance actor
-  participant S as Store
-  participant D as Dispatcher
-  participant X as Adapter / bus / timers
-  C->>R: POST /instances/o-1/events
-  R->>A: queue in o-1's mailbox
-  R-->>C: 202 Accepted (or wait for the commit)
-  A->>A: check idempotency key, run step()
-  A->>S: append log record + outbox + key (one transaction)
-  S-->>A: committed
-  A->>D: wake up
-  D->>S: read outbox
-  D->>X: carry out each effect
-  D->>S: acknowledge
+```python
+voltage = Monitored(float, unit="V", every=1.0, deadband=0.01, limits=(0, 30))
+v_set   = Setting(float, unit="V", range=(0, 30), allowed_in=["off", "on"], default=0.0)
+mode    = Setting(Mode)                  # an Enum or Literal: the UI shows a select
 ```
 
-The details, including what happens when any of these steps fails, are in
-[Runtime](runtime.md).
+- A `Monitored` named `x` is read by `read_x()` every `every` seconds and published when it
+  changes (by more than `deadband`). If the reader raises, the quality becomes `error` and
+  the message is kept for the local view. `every=None` means "computed": assign
+  `self.x = value` in your code.
+- A `Setting` named `x` is written through `write_x(value)` after owner-side validation
+  (type, `range`, Enum/Literal choices, `allowed_in` states). `SettingRejected` otherwise.
+- On an instance, `self.x` is the current value.
 
-## Glossary
+Synchronous readers, writers and action callbacks run in the machine's own worker thread;
+`await self.run_blocking(fn, *args)` does the same from async code.
 
-| Term | Meaning |
-| --- | --- |
-| actor | the asyncio task that owns one live instance and processes its mailbox |
-| adapter | code that fills a port: a store, a bus, a clock; *effect adapter*: code that carries out `Effect.call` |
-| configuration | the set of active states |
-| context | the JSON data an instance carries |
-| definition | a compiled, immutable machine version |
-| effect | a request for I/O returned by a step, carried out after commit |
-| hook | a guard, action or migration function in `hooks.py` |
-| idempotency key | a key that makes repeating an event harmless |
-| instance | one running machine, reached by id |
-| microstep | one set of transitions taken together; an event can cause several through internal events |
-| module | a folder with a spec, hooks and schema |
-| outbox | effects waiting to be carried out, stored with the commit that produced them |
-| region | a child of a parallel state |
-| revision | the number of committed changes to an instance |
-| run to completion | an event and its internal events finish before the next event starts |
-| snapshot | a cached copy of an instance's state at a revision |
-| spec | the YAML description of a machine |
+## Liveness and resynchronisation
+
+Every runtime publishes a heartbeat per domain every `hb_interval` (1 s). A proxy marks a
+machine `DEAD` after `3 × hb_interval` without one, or when a command or snapshot finds
+nobody listening; its parameters become `stale`. Before trusting published deltas — at
+start, after a reconnection, after a sequence gap or when the publishing process restarted
+— a proxy fetches a snapshot; until it arrives the machine is `UNKNOWN`. After a resync the
+rules of every machine that depends on it are re-evaluated.
+
+Commands to one machine are processed strictly in order. A command's timeout does not mark
+the machine dead (it may just be slow).
+
+## Ownership and partitioning
+
+```python
+await tree.take("LAB::Measurement")      # lease in the KV store, renewed while you run
+await tree.release("LAB::Measurement")
+await tree.exclude("LAB::Measurement", "HV::ch07")
+await tree.set_manual("PSU::PowerSupply", True)
+```
+
+- A lease expires by itself if its holder crashes.
+- Ownership propagates down `Child` links: owning the coordinator means owning its
+  children. Commands and Setting writes from anyone else get `NotOwner`; an unowned machine
+  accepts anyone.
+- An **excluded** child is ignored by its parent's rules and `Children` aggregates, receives
+  no commands from it and leaves its ownership tree (someone else can take it).
+- In **manual** mode a machine ignores its parent's commands but still publishes its state.
+- The local UI can force-take ownership (logged).

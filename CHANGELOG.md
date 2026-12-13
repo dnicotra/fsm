@@ -1,0 +1,84 @@
+# Changelog
+
+## Unreleased
+
+- Renamed the project from `statemachine-dist` to `fsm` (package, import name, command,
+  environment variables, internal prefixes).
+
+### Phase 0 — groundwork
+- Project replaced: the repository now hosts `fsm` (the earlier `fsm-server`
+  code remains in git history).
+- Notes on python-statemachine 3.x (`docs/notes/statemachine-api.md`) and design decisions
+  (`docs/notes/decisions.md`).
+- Transport protocol, in-memory transport and a transport conformance suite.
+- `DistributedStateMachine` behaves exactly like `StateMachine` when not hosted (parity tests
+  ported from the library's examples).
+- CI: ruff, mypy `--strict`, pytest.
+
+### Phase 1 — core in-process
+- `DistributedStateMachine` with `domain=`/`name=` class keywords, `instance(...)` specs.
+- `Child`, `Children` (brace expansion), `Peer` relationships and their proxies.
+- Predicates (`is_`, `is_dead`, `any/all/none/count`, parameter comparisons) composable
+  with `| & ~`, usable as `cond=` guards and in `.when()`.
+- Rule engine: declaration order, one firing per cycle, loop guard (32) that halts
+  automatic transitions until the next command.
+- `Monitored` / `Setting` parameters with polling, deadband, error quality, owner-side
+  validation (type, range, enum choices, `allowed_in`).
+- Domain runtime: per-machine FIFO command queue, ordered outbox, one worker thread per
+  machine for blocking drivers, heartbeats, snapshots, debug loop-lag watchdog.
+- `Tree.local`, `testing.py` fixtures (`tree`, `tree_factory`, `FakeInstrument`,
+  `kill`/`revive`/`disconnect`/`settle`), example lab, hypothesis property test.
+
+### Phase 2 — NATS transport
+- `NatsTransport`: core NATS pub/sub and request/reply, JetStream KV with emulated per-key
+  TTL; passes the transport conformance suite.
+- `fsm run FILE --domain D --bus URL` and `deploy.yaml` loading.
+- Request subjects moved to `fsm.<domain>._rpc.<name>.*` (decision D14); the memory
+  transport now mirrors NATS's "a plain subscriber swallows requests" semantics.
+- The example-lab integration tests run in-process and split across three OS processes.
+
+### Phase 3 — robustness
+- Predicates use three-valued (Kleene) logic: stale information (UNKNOWN machines, stale or
+  failing parameters) makes a predicate *unknown*, and rules fire only on a definite True;
+  `predicate(..., uses=[...])` for own-parameter lambdas. Property-tested for soundness.
+- A runtime that reconnects announces itself and republishes its machines at once; a
+  machine coming back from DEAD is UNKNOWN until its snapshot arrives.
+- Chaos test: the lab across three processes with random crashes, restarts and network
+  cuts (per-process TCP relays); checks the DEAD deadline, convergence within 2 s and that no
+  rule fires on stale state (with a deterministic phase and a positive control).
+- Example coordinator made idempotent across restarts.
+
+### Phase 4 — ownership and CLI
+- Ownership leases in the `fsm_owners` KV bucket (renewed by the holder, expiring after
+  a crash), propagation down `Child` links, `NotOwner` for commands and Setting writes,
+  forced takes (logged), include/exclude (excluded children leave the parent's ownership
+  tree, its rules and its commands), manual mode.
+- `kv_watch` returns once the current entries are delivered; taking a lease checks the
+  ancestor chain with fresh KV reads.
+- CLI: `tree`, `send`, `get`, `set`, `watch`, `take`, `release`, `include`, `exclude`,
+  `manual`, with smoke tests against the multi-process NATS lab.
+
+### Phase 5 — web UI
+- `run --ui`: FastAPI overview app (all interfaces) and a local expert app on a separate
+  listener bound to 127.0.0.1; the browser talks JSON over a WebSocket to a bridge that
+  subscribes only to what the open page shows. htmx and all assets ship in the package.
+- Generated panels (state, buttons for allowed non-automatic events, widgets by parameter
+  type with limit colouring and range validation, in-browser trends, a built-in SVG diagram
+  with the active state highlighted), per-machine `Panel` layouts, free HTML panels with
+  `<sm-*>` custom elements, `<sm-include>` with `$var` substitution, overrides with
+  `<sm-panel for="...">`, and hot reload.
+- Overview: the lab's `overview.html` synoptic or a generated tree with faults pinned at the
+  top and a live transition log. Local view: driver errors, poll timings, process log, rule
+  errors; force state, force-take, poll interval, driver reconnect (all logged).
+- Tests over HTTP/WebSocket and in a real browser (Playwright).
+
+### Phase 6 — polish
+- `fsm diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
+  python-statemachine (Graphviz when installed, else the built-in SVG renderer or Mermaid)
+  and the domain tree.
+- Exporters: InfluxDB line protocol (batched, to the v2 HTTP API or any writer) and a
+  Prometheus `/metrics` endpoint (`run --prometheus PORT`).
+- Documentation site (mkdocs): quickstart, concepts, lab tutorial, UI, CLI, deployment,
+  testing, exporters, "why not Tango or EPICS?"; README with the positioning statement.
+- `FakeInstrument` moved to `fsm.sim` so the example lab runs without pytest
+  (re-exported from `fsm.testing`); `examples/lab/drive.py`.

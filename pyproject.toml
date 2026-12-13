@@ -3,38 +3,77 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "fsm-server"
+name = "fsm"
 version = "0.1.0"
-description = "Modular finite-state-machine server"
-requires-python = ">=3.12"
+description = "Hierarchical, distributed state machines built on python-statemachine, in the style of SMI++."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
 dependencies = [
-    "pydantic>=2",
-    "starlette",
-    "uvicorn",
-    "aiosqlite",
-    "pyyaml",
-    "opentelemetry-sdk",
-    "prometheus-client",
-    "jsonschema",
+    "python-statemachine>=3.0,<4",
+    "msgpack>=1.0",
+    "pydantic>=2.5",
+    "typer>=0.12",
+    "pyyaml>=6",
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "hypothesis", "httpx"]
+nats = ["nats-py>=2.7"]
+ui = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "websockets>=12", "python-multipart>=0.0.9"]
+visa = ["pyvisa>=1.13", "pyserial>=3.5"]
+diagrams = ["pydot>=2"]
+all = ["fsm[nats,ui,visa,diagrams]"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "hypothesis>=6",
+    "httpx>=0.27",
+    "ruff>=0.5",
+    "mypy>=1.10",
+    "types-PyYAML",
+    "msgpack-types",
+    "pytest-timeout",
+    "playwright>=1.40",
+]
+docs = ["mkdocs>=1.6"]
 
 [project.scripts]
-fsm-server = "fsm.main:main"
-fsm-lint = "fsm.modules.validate:main"
-fsm-check = "fsm.runtime.check:main_exit"
+fsm = "fsm.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["fsm"]
+packages = ["src/fsm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "nats: needs a nats-server binary (skipped when it is missing)",
+    "slow: long-running tests such as the chaos test",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.ruff]
-line-length = 120
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "examples"]
 
 [tool.ruff.lint]
-select = ["F", "E9", "B"]
+select = ["E", "F", "W", "B", "I", "UP", "SIM", "ASYNC", "RUF"]
+ignore = ["RUF012", "SIM105", "B008", "ASYNC109"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011", "ASYNC"]
+"examples/**" = ["ASYNC"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src/fsm"]
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["statemachine.*", "nats.*", "msgpack.*"]
+ignore_missing_imports = true

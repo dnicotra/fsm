@@ -1,0 +1,58 @@
+{% for m in machines %}
+<section class="sm-expert" data-machine="{{ m.name }}">
+  <h3>{{ m.name }} <span class="sm-state-badge state-{{ m.state }}">{{ m.state }}</span>
+    {% if m.owner %}<small>owner {{ m.owner }}</small>{% endif %}
+    {% if m.manual %}<small class="warn">MANUAL</small>{% endif %}
+    {% if m.rules_halted %}<small class="err">RULES HALTED</small>{% endif %}
+    <small>queue {{ m.queue }}</small></h3>
+  <div class="sm-actions">
+    <form hx-post="/local/action" hx-target="#flash">
+      <input type="hidden" name="machine" value="{{ m.name }}">
+      <input type="hidden" name="action" value="force_state">
+      <select name="state">{% for s in m.states %}<option>{{ s }}</option>{% endfor %}</select>
+      <button class="danger">force state</button>
+    </form>
+    <form hx-post="/local/action" hx-target="#flash">
+      <input type="hidden" name="machine" value="{{ m.name }}">
+      <input type="hidden" name="action" value="force_take">
+      <button class="danger">force-take ownership</button>
+    </form>
+    <form hx-post="/local/action" hx-target="#flash">
+      <input type="hidden" name="machine" value="{{ m.name }}">
+      <input type="hidden" name="action" value="release">
+      <button>release</button>
+    </form>
+    {% if m.reconnect %}
+    <form hx-post="/local/action" hx-target="#flash">
+      <input type="hidden" name="machine" value="{{ m.name }}">
+      <input type="hidden" name="action" value="reconnect">
+      <button>reconnect driver</button>
+    </form>
+    {% endif %}
+  </div>
+  <table class="sm-table">
+    <thead><tr><th>parameter</th><th>value</th><th>quality</th><th>poll every (s)</th>
+      <th>last poll (ms)</th><th>polls / errors</th><th>last error</th></tr></thead>
+    <tbody>
+    {% for p in m.params %}
+      <tr class="q-{{ p.quality }}">
+        <td>{{ p.name }}</td><td>{{ p.value }}</td><td>{{ p.quality }}</td>
+        <td>{% if p.has_reader %}
+          <form hx-post="/local/action" hx-target="#flash" class="inline">
+            <input type="hidden" name="machine" value="{{ m.name }}">
+            <input type="hidden" name="action" value="set_poll">
+            <input type="hidden" name="param" value="{{ p.name }}">
+            <input name="every" size="4" value="{{ p.every if p.every is not none else '' }}">
+            <button>set</button></form>{% endif %}</td>
+        <td>{{ p.duration if p.duration is not none else "" }}</td>
+        <td>{{ p.polls }} / {{ p.errors }}</td><td class="err">{{ p.error or "" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if m.rule_errors %}<pre class="err">{{ m.rule_errors | join("\n") }}</pre>{% endif %}
+  <details><summary>log ({{ m.log | length }})</summary>
+    <pre class="sm-proclog">{% for r in m.log %}{{ fmt_ts(r.ts) }} {{ r.level }} {{ r.message }}
+{% endfor %}</pre></details>
+</section>
+{% endfor %}
