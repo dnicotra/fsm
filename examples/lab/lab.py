@@ -107,8 +107,10 @@ class Chiller(DistributedStateMachine, domain="TEMP"):
     temp = Monitored(float, unit="°C", every=POLL / 2, limits=(-30, 40))
     setpoint = Setting(float, unit="°C", range=(-20, 30), default=15.0)
 
+    # `uses=` makes the predicate *unknown* while `temp` is not readable, so neither
+    # `settle` nor `drift` fires on a stale temperature.
     temp_on_target = predicate(
-        lambda m: m.temp is not None and abs(m.temp - m.setpoint) <= 0.3, "temp on target"
+        lambda m: abs(m.temp - m.setpoint) <= 0.3, "temp on target", uses=["temp"]
     )
     settle = cooling.to(stable).when(temp_on_target)
     drift = stable.to(cooling).when(~temp_on_target)
@@ -232,20 +234,27 @@ class Measurement(DistributedStateMachine, domain="LAB"):
     runs = Monitored(int, every=None, default=0, description="completed runs")
 
     async def on_configure(self) -> None:
-        await self.chiller.send("cool_down")
+        # Idempotent: after a restart of this process the children may already be on.
+        if self.chiller.is_("idle"):
+            await self.chiller.send("cool_down")
         await self.psu.params.v_set.set(12.0)
-        await self.psu.send("switch_on")
-        for ch in self.chans:
+        if self.psu.is_("off"):
+            await self.psu.send("switch_on")
+        for ch in self.chans.active:
             await ch.params.v_set.set(500.0)
-        await self.chans.send("switch_on")
+            if ch.is_("off"):
+                await ch.send("switch_on")
 
     async def on_start(self) -> None:
-        await self.daq.send("arm")
+        if self.daq.is_("idle"):
+            await self.daq.send("arm")
         await self.daq.send("start_acq")
 
     async def on_stop(self) -> None:
-        await self.daq.send("stop_acq")
-        await self.daq.send("disarm")
+        if self.daq.is_("acquiring"):
+            await self.daq.send("stop_acq")
+        if self.daq.is_("armed"):
+            await self.daq.send("disarm")
         self.runs = (self.runs or 0) + 1
 
     async def on_shutdown(self) -> None:

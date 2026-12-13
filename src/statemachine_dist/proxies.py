@@ -249,7 +249,7 @@ class RemoteMachine:
             return
         self._resyncing = True
         self._buffer.clear()
-        if self.state != DEAD and self.state != UNKNOWN:
+        if self.state != UNKNOWN:
             self.state = UNKNOWN
             self._notify("unknown")
         self._resync_task = asyncio.get_running_loop().create_task(self._resync())

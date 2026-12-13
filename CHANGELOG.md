@@ -33,3 +33,14 @@
 - Request subjects moved to `smd.<domain>._rpc.<name>.*` (decision D14); the memory
   transport now mirrors NATS's "a plain subscriber swallows requests" semantics.
 - The example-lab integration tests run in-process and split across three OS processes.
+
+### Phase 3 — robustness
+- Predicates use three-valued (Kleene) logic: stale information (UNKNOWN machines, stale or
+  failing parameters) makes a predicate *unknown*, and rules fire only on a definite True;
+  `predicate(..., uses=[...])` for own-parameter lambdas. Property-tested for soundness.
+- A runtime that reconnects announces itself and republishes its machines at once; a
+  machine coming back from DEAD is UNKNOWN until its snapshot arrives.
+- Chaos test: the lab across three processes with random crashes, restarts and network
+  cuts (per-process TCP relays); checks the DEAD deadline, convergence within 2 s and that no
+  rule fires on stale state (with a deterministic phase and a positive control).
+- Example coordinator made idempotent across restarts.

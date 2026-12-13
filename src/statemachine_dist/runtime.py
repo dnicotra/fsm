@@ -332,6 +332,11 @@ class MachineHost:
         self.runtime._param_changed(self, name, st.value, st.quality, st.ts)
         self.request_evaluate()
 
+    def force_republish(self) -> None:
+        """Publish the current state again even if unchanged (after a reconnection)."""
+        self._last_published = None
+        self.republish()
+
     def republish(self) -> None:
         """Publish the state again (after an ownership or exclusion change)."""
         if self.started:
@@ -777,6 +782,7 @@ class DomainRuntime:
         if self.started:
             return
         await self.transport.connect()
+        self.transport.add_connection_listener(self._on_connection)
         await self.directory.start()
         await self.ownership.start()
         for spec in self.specs:
@@ -816,6 +822,16 @@ class DomainRuntime:
             await self.transport.close()
         self.started = False
         log.info("runtime %s stopped", self.epoch)
+
+    async def _on_connection(self, connected: bool) -> None:
+        if not connected:
+            log.warning("runtime %s lost the bus; hosted machines keep running", self.epoch)
+            return
+        log.info("runtime %s reconnected: announcing and republishing", self.epoch)
+        await self._heartbeat_once()
+        for host in self.hosts.values():
+            if host.started:
+                host.force_republish()
 
     async def _heartbeat_once(self) -> None:
         for domain in self.domains:

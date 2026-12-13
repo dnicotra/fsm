@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import operator
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -38,18 +38,28 @@ MAX_AUTOMATIC_TRANSITIONS = 32
 """Loop guard: automatic transitions allowed per external trigger."""
 
 
+Truth = bool | None
+"""Three-valued truth: ``None`` means *unknown* (stale or missing information)."""
+
+
 class Predicate(FunctionLike):
-    """Boolean condition over a machine instance."""
+    """Condition over a machine instance, in three-valued (Kleene) logic.
+
+    :meth:`evaluate` returns ``True``, ``False`` or ``None`` (unknown: the information it
+    needs is stale — a relationship ``UNKNOWN``, a parameter with quality ``stale`` or
+    ``error``). ``|``, ``&`` and ``~`` follow Kleene logic, so ``~p`` is unknown when ``p``
+    is. Rules fire, and guards pass, only on a definite ``True``.
+    """
 
     def __init__(self) -> None:
         self._init_function_like("pred")
 
-    def evaluate(self, machine: Any) -> bool:
-        """Return the predicate's truth value for ``machine``."""
+    def evaluate(self, machine: Any) -> Truth:
+        """Return ``True``, ``False`` or ``None`` (unknown) for ``machine``."""
         raise NotImplementedError
 
     def __call__(self, machine: Any) -> bool:
-        return bool(self.evaluate(machine))
+        return self.evaluate(machine) is True
 
     def __or__(self, other: Predicate) -> Predicate:
         return _Any([self, _as_predicate(other)])
@@ -71,6 +81,33 @@ class Predicate(FunctionLike):
         return type(self).__name__
 
 
+def kleene_or(values: Iterable[Truth]) -> Truth:
+    """True if any is True, else unknown if any is unknown, else False."""
+    unknown = False
+    for v in values:
+        if v is True:
+            return True
+        if v is None:
+            unknown = True
+    return None if unknown else False
+
+
+def kleene_and(values: Iterable[Truth]) -> Truth:
+    """False if any is False, else unknown if any is unknown, else True."""
+    unknown = False
+    for v in values:
+        if v is False:
+            return False
+        if v is None:
+            unknown = True
+    return None if unknown else True
+
+
+def kleene_not(value: Truth) -> Truth:
+    """Negation; unknown stays unknown."""
+    return None if value is None else not value
+
+
 def _as_predicate(value: Any) -> Predicate:
     if not isinstance(value, Predicate):
         raise TypeError(f"expected a predicate, got {value!r}")
@@ -82,8 +119,8 @@ class _Any(Predicate):
         super().__init__()
         self.parts = list(parts)
 
-    def evaluate(self, machine: Any) -> bool:
-        return any(p.evaluate(machine) for p in self.parts)
+    def evaluate(self, machine: Any) -> Truth:
+        return kleene_or(p.evaluate(machine) for p in self.parts)
 
     def describe(self) -> str:
         return "(" + " | ".join(p.describe() for p in self.parts) + ")"
@@ -94,8 +131,8 @@ class _All(Predicate):
         super().__init__()
         self.parts = list(parts)
 
-    def evaluate(self, machine: Any) -> bool:
-        return all(p.evaluate(machine) for p in self.parts)
+    def evaluate(self, machine: Any) -> Truth:
+        return kleene_and(p.evaluate(machine) for p in self.parts)
 
     def describe(self) -> str:
         return "(" + " & ".join(p.describe() for p in self.parts) + ")"
@@ -106,23 +143,41 @@ class _Not(Predicate):
         super().__init__()
         self.inner = inner
 
-    def evaluate(self, machine: Any) -> bool:
-        return not self.inner.evaluate(machine)
+    def evaluate(self, machine: Any) -> Truth:
+        return kleene_not(self.inner.evaluate(machine))
 
     def describe(self) -> str:
         return f"~{self.inner.describe()}"
 
 
 class Lambda(Predicate):
-    """Wrap a plain ``fn(machine) -> bool`` as a predicate (escape hatch)."""
+    """Wrap ``fn(machine) -> bool | None`` as a predicate (escape hatch).
 
-    def __init__(self, fn: Callable[[Any], bool], label: str | Callable[[], str] | None = None):
+    ``uses`` names the machine's own parameters the function reads: if any of them is not
+    of quality ``ok`` the predicate is unknown and ``fn`` is not called.
+    """
+
+    def __init__(
+        self,
+        fn: Callable[[Any], Truth],
+        label: str | Callable[[], str] | None = None,
+        uses: Sequence[str] = (),
+    ) -> None:
         super().__init__()
         self.fn = fn
         self.label = label or getattr(fn, "__name__", "lambda")
+        self.uses = tuple(uses)
 
-    def evaluate(self, machine: Any) -> bool:
-        return bool(self.fn(machine))
+    def evaluate(self, machine: Any) -> Truth:
+        if self.uses:
+            from .params import param_state
+
+            for name in self.uses:
+                st = param_state(machine, name)
+                if st.quality != "ok" or st.value is None:
+                    return None
+        result = self.fn(machine)
+        return None if result is None else bool(result)
 
     def describe(self) -> str:
         return self.label() if callable(self.label) else str(self.label)
@@ -130,42 +185,61 @@ class Lambda(Predicate):
 
 # -- relationship predicates --------------------------------------------------------------
 
+_UNKNOWN = "UNKNOWN"
+_DEAD = "DEAD"
+
+
+def _member_is(proxy: Any, states: Sequence[str]) -> Truth:
+    """Three-valued ``proxy.is_(*states)``: unknown while the proxy is UNKNOWN (unless
+    UNKNOWN itself is asked for)."""
+    if proxy.state == _UNKNOWN and _UNKNOWN not in states:
+        return None
+    return bool(proxy.is_(*states))
+
 
 class StateIs(Predicate):
-    """``rel.is_(*states)``: the related machine is in one of ``states``."""
+    """``rel.is_(*states)``: the related machine is in one of ``states``.
+
+    False for an excluded child; unknown while the related machine is UNKNOWN.
+    """
 
     def __init__(self, rel: Relationship, states: Sequence[str]) -> None:
         super().__init__()
         self.rel = rel
         self.states = tuple(states)
 
-    def evaluate(self, machine: Any) -> bool:
+    def evaluate(self, machine: Any) -> Truth:
         proxy = self.rel.__get__(machine, type(machine))
         if proxy.excluded:
             return False
-        return any(proxy.is_(s) for s in self.states)
+        return _member_is(proxy, self.states)
 
     def describe(self) -> str:
         return f"{self.rel.attr}.is_({', '.join(map(repr, self.states))})"
 
 
 class IsDead(Predicate):
-    """``rel.is_dead()``: the related machine is DEAD."""
+    """``rel.is_dead()``: the related machine is DEAD (unknown while UNKNOWN)."""
 
     def __init__(self, rel: Relationship) -> None:
         super().__init__()
         self.rel = rel
 
-    def evaluate(self, machine: Any) -> bool:
+    def evaluate(self, machine: Any) -> Truth:
         proxy = self.rel.__get__(machine, type(machine))
-        return (not proxy.excluded) and proxy.is_dead()
+        if proxy.excluded:
+            return False
+        if proxy.state == _UNKNOWN:
+            return None
+        return bool(proxy.is_dead())
 
     def describe(self) -> str:
         return f"{self.rel.attr}.is_dead()"
 
 
 class ChildrenPredicate(Predicate):
-    """``chans.any(s)`` / ``chans.all(s)`` / ``chans.none(s)`` over non-excluded members."""
+    """``chans.any(s)`` / ``chans.all(s)`` / ``chans.none(s)`` over non-excluded members,
+    in three-valued logic."""
 
     def __init__(self, rel: Relationship, mode: str, states: Sequence[str]) -> None:
         super().__init__()
@@ -173,17 +247,25 @@ class ChildrenPredicate(Predicate):
         self.mode = mode
         self.states = tuple(states)
 
-    def evaluate(self, machine: Any) -> bool:
+    def evaluate(self, machine: Any) -> Truth:
         group = self.rel.__get__(machine, type(machine))
-        fn = getattr(group, self.mode)
-        return bool(fn(*self.states))
+        values = [_member_is(m, self.states) for m in group.active]
+        if self.mode == "any":
+            return kleene_or(values)
+        if self.mode == "all":
+            return kleene_and(values)
+        return kleene_not(kleene_or(values))  # none
 
     def describe(self) -> str:
         return f"{self.rel.attr}.{self.mode}({', '.join(map(repr, self.states))})"
 
 
 class CountExpr:
-    """``chans.count("on")`` at class level; compare it to build a predicate."""
+    """``chans.count("on")`` at class level; compare it to build a predicate.
+
+    The comparison is decided only if it holds (or fails) whatever the UNKNOWN members'
+    states turn out to be; otherwise it is unknown.
+    """
 
     def __init__(self, rel: Relationship, states: Sequence[str]) -> None:
         self.rel = rel
@@ -192,8 +274,12 @@ class CountExpr:
     def _cmp(self, op: Callable[[int, int], bool], sym: str, n: int) -> Predicate:
         rel, states = self.rel, self.states
 
-        def fn(machine: Any) -> bool:
-            return op(rel.__get__(machine, type(machine)).count(*states), n)
+        def fn(machine: Any) -> Truth:
+            values = [_member_is(m, states) for m in rel.__get__(machine, type(machine)).active]
+            known = sum(1 for v in values if v is True)
+            unknown = sum(1 for v in values if v is None)
+            outcomes = {op(c, n) for c in range(known, known + unknown + 1)}
+            return outcomes.pop() if len(outcomes) == 1 else None
 
         return Lambda(fn, f"{rel.attr}.count({states!r}) {sym} {n}")
 
@@ -226,7 +312,8 @@ class CountExpr:
 class ParamPredicates:
     """Mixin providing ``above/below/between/equals/outside_limits`` on parameter refs.
 
-    Subclasses implement :meth:`_read` returning ``(value, quality, limits)``.
+    Subclasses implement :meth:`_read` returning ``(value, quality, limits)``. A value
+    whose quality is not ``ok`` makes the predicate unknown.
     """
 
     label: str
@@ -239,14 +326,14 @@ class ParamPredicates:
     ) -> Predicate:
         reader = self._read
 
-        def fn(machine: Any) -> bool:
+        def fn(machine: Any) -> Truth:
             value, quality, limits = reader(machine)
             if quality != "ok" or value is None:
-                return False
+                return None
             try:
                 return bool(test(value, limits))
             except TypeError:
-                return False
+                return None
 
         return Lambda(fn, lambda: f"{self.label}.{text}")
 
@@ -314,7 +401,7 @@ class RuleEngine:
         for rule in self.rules:
             if rule.sources & active:
                 try:
-                    ok = rule.predicate.evaluate(machine)
+                    ok = rule.predicate.evaluate(machine) is True
                 except Exception:
                     log.exception("predicate %s raised", rule.predicate.describe())
                     ok = False
@@ -348,7 +435,7 @@ class RuleEngine:
                 if rule.order in skipped or not (rule.sources & current):
                     continue
                 try:
-                    ok = rule.predicate.evaluate(machine)
+                    ok = rule.predicate.evaluate(machine) is True
                 except Exception:
                     log.exception("%s: predicate %s raised", name, rule.predicate.describe())
                     ok = False
