@@ -79,7 +79,7 @@ HV_CHANNELS = [instance(HVChannel, name=f"ch{i:02d}", channel=i) for i in range(
 MACHINES = [Measurement, PowerSupply, Chiller, Digitizer, *HV_CHANNELS]
 ```
 
-`statemachine-dist run lab.py` hosts `MACHINES` (filtered by `--domain`).
+`fsm run lab.py` hosts `MACHINES` (filtered by `--domain`).
 
 ## 5. Panels
 

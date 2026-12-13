@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+- Renamed the project from `statemachine-dist` to `fsm` (package, import name, command,
+  environment variables, internal prefixes).
+
 ### Phase 0 — groundwork
-- Project replaced: the repository now hosts `statemachine-dist` (the earlier `fsm-server`
+- Project replaced: the repository now hosts `fsm` (the earlier `fsm-server`
   code remains in git history).
 - Notes on python-statemachine 3.x (`docs/notes/statemachine-api.md`) and design decisions
   (`docs/notes/decisions.md`).
@@ -29,8 +32,8 @@
 ### Phase 2 — NATS transport
 - `NatsTransport`: core NATS pub/sub and request/reply, JetStream KV with emulated per-key
   TTL; passes the transport conformance suite.
-- `statemachine-dist run FILE --domain D --bus URL` and `deploy.yaml` loading.
-- Request subjects moved to `smd.<domain>._rpc.<name>.*` (decision D14); the memory
+- `fsm run FILE --domain D --bus URL` and `deploy.yaml` loading.
+- Request subjects moved to `fsm.<domain>._rpc.<name>.*` (decision D14); the memory
   transport now mirrors NATS's "a plain subscriber swallows requests" semantics.
 - The example-lab integration tests run in-process and split across three OS processes.
 
@@ -46,7 +49,7 @@
 - Example coordinator made idempotent across restarts.
 
 ### Phase 4 — ownership and CLI
-- Ownership leases in the `smd_owners` KV bucket (renewed by the holder, expiring after
+- Ownership leases in the `fsm_owners` KV bucket (renewed by the holder, expiring after
   a crash), propagation down `Child` links, `NotOwner` for commands and Setting writes,
   forced takes (logged), include/exclude (excluded children leave the parent's ownership
   tree, its rules and its commands), manual mode.
@@ -70,12 +73,12 @@
 - Tests over HTTP/WebSocket and in a real browser (Playwright).
 
 ### Phase 6 — polish
-- `statemachine-dist diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
+- `fsm diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
   python-statemachine (Graphviz when installed, else the built-in SVG renderer or Mermaid)
   and the domain tree.
 - Exporters: InfluxDB line protocol (batched, to the v2 HTTP API or any writer) and a
   Prometheus `/metrics` endpoint (`run --prometheus PORT`).
 - Documentation site (mkdocs): quickstart, concepts, lab tutorial, UI, CLI, deployment,
   testing, exporters, "why not Tango or EPICS?"; README with the positioning statement.
-- `FakeInstrument` moved to `statemachine_dist.sim` so the example lab runs without pytest
-  (re-exported from `statemachine_dist.testing`); `examples/lab/drive.py`.
+- `FakeInstrument` moved to `fsm.sim` so the example lab runs without pytest
+  (re-exported from `fsm.testing`); `examples/lab/drive.py`.

@@ -39,7 +39,7 @@ from .base import (
 
 __all__ = ["NatsTransport"]
 
-log = logging.getLogger("statemachine_dist.transport.nats")
+log = logging.getLogger("fsm.transport.nats")
 
 _CLOSED = (nerr.ConnectionClosedError, nerr.ConnectionDrainingError, nerr.OutboundBufferLimitError)
 
@@ -187,7 +187,7 @@ class NatsTransport(Transport):
         try:
             self._nc = await nats.connect(
                 self.url,
-                name=self.name or "statemachine-dist",
+                name=self.name or "fsm",
                 allow_reconnect=True,
                 max_reconnect_attempts=-1,
                 reconnect_time_wait=self.reconnect_wait,
@@ -299,7 +299,7 @@ class NatsTransport(Transport):
             self._spawn(respond(msg))  # tasks start in arrival order
 
         try:
-            sub = await self.nc.subscribe(subject, queue="smd", cb=cb)
+            sub = await self.nc.subscribe(subject, queue="fsm", cb=cb)
         except nerr.Error as err:
             raise TransportError(str(err)) from err
         return _NatsSub(sub)

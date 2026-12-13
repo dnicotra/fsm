@@ -50,5 +50,5 @@ jobs:
         run: uv run playwright install --with-deps chromium
       - name: pytest
         env:
-          SMD_CHAOS_SECONDS: "20"
+          FSM_CHAOS_SECONDS: "20"
         run: uv run pytest -q --timeout 300

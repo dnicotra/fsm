@@ -2,11 +2,11 @@
 
 Enable the fixtures in a project's ``conftest.py``::
 
-    pytest_plugins = ["statemachine_dist.testing"]
+    pytest_plugins = ["fsm.testing"]
 
 Fixtures:
 
-* ``smd_registry`` (autouse): a fresh machine registry for every test.
+* ``fsm_registry`` (autouse): a fresh machine registry for every test.
 * ``tree_factory``: ``tree = await tree_factory(A, B, hb_interval=0.1)`` builds and starts
   a local tree, closed at teardown.
 * ``tree``: a started local tree of the machines named by ``@pytest.mark.machines(A, B)``.
@@ -34,7 +34,7 @@ TreeFactory = Callable[..., Awaitable[Tree]]
 
 
 @pytest.fixture(autouse=True)
-def smd_registry() -> Iterator[Any]:
+def fsm_registry() -> Iterator[Any]:
     """A fresh registry for every test (restored afterwards)."""
     saved = registry.save()
     yield registry

@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "statemachine-dist"
+name = "fsm"
 version = "0.1.0"
 description = "Hierarchical, distributed state machines built on python-statemachine, in the style of SMI++."
 readme = "README.md"
@@ -22,7 +22,7 @@ nats = ["nats-py>=2.7"]
 ui = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "websockets>=12", "python-multipart>=0.0.9"]
 visa = ["pyvisa>=1.13", "pyserial>=3.5"]
 diagrams = ["pydot>=2"]
-all = ["statemachine-dist[nats,ui,visa,diagrams]"]
+all = ["fsm[nats,ui,visa,diagrams]"]
 
 [dependency-groups]
 dev = [
@@ -40,10 +40,10 @@ dev = [
 docs = ["mkdocs>=1.6"]
 
 [project.scripts]
-statemachine-dist = "statemachine_dist.cli:main"
+fsm = "fsm.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/statemachine_dist"]
+packages = ["src/fsm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -71,7 +71,7 @@ ignore = ["RUF012", "SIM105", "B008", "ASYNC109"]
 [tool.mypy]
 strict = true
 python_version = "3.11"
-files = ["src/statemachine_dist"]
+files = ["src/fsm"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]

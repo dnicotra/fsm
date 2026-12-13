@@ -15,11 +15,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from statemachine import State
 
-from statemachine_dist import Child, Children, DistributedStateMachine
-from statemachine_dist.machine import binding
-from statemachine_dist.messages import ParamValue
-from statemachine_dist.proxies import UNKNOWN, ChildProxy, ChildrenProxy
-from statemachine_dist.rules import Predicate
+from fsm import Child, Children, DistributedStateMachine
+from fsm.machine import binding
+from fsm.messages import ParamValue
+from fsm.proxies import UNKNOWN, ChildProxy, ChildrenProxy
+from fsm.rules import Predicate
 
 STATES = ["a", "b", "DEAD"]
 
@@ -58,9 +58,9 @@ def install(machine: Holder, world: dict[str, Any]) -> None:
 
 
 x, y, kids = (
-    Holder.smd_relationships["x"],
-    Holder.smd_relationships["y"],
-    Holder.smd_relationships["kids"],
+    Holder.fsm_relationships["x"],
+    Holder.fsm_relationships["y"],
+    Holder.fsm_relationships["kids"],
 )
 
 atoms: list[Predicate] = [

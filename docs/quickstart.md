@@ -15,7 +15,7 @@ real instruments), `diagrams` (Graphviz output via pydot), `all`.
 ## Run the example lab in one process
 
 ```console
-$ statemachine-dist run examples/lab/lab.py --ui
+$ fsm run examples/lab/lab.py --ui
 ```
 
 Open <http://localhost:8080/>. The lab has a power supply, a chiller, a digitizer, four HV
@@ -50,18 +50,18 @@ Then run each group of domains in its own process (or on its own PC — use the 
 address instead of 127.0.0.1):
 
 ```console
-$ statemachine-dist run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
-$ statemachine-dist run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
-$ statemachine-dist run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
+$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
+$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
+$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
 ```
 
 Operate it:
 
 ```console
-$ export SMD_BUS=nats://127.0.0.1:4222
-$ statemachine-dist tree
-$ statemachine-dist send LAB::Measurement configure
-$ statemachine-dist get TEMP::Chiller.temp
+$ export FSM_BUS=nats://127.0.0.1:4222
+$ fsm tree
+$ fsm send LAB::Measurement configure
+$ fsm get TEMP::Chiller.temp
 $ python examples/lab/drive.py nats://127.0.0.1:4222
 ```
 

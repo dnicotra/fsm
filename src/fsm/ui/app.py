@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 __all__ = ["FAULT_STATES", "UIBridge", "UIServers", "create_app", "serve_ui"]
 
-log = logging.getLogger("statemachine_dist.ui")
+log = logging.getLogger("fsm.ui")
 
 HERE = Path(__file__).parent
 FAULT_STATES = {"fault", "error", "tripped", "alarm", "interlock", DEAD}
@@ -93,7 +93,7 @@ class UIBridge:
         runtime: DomainRuntime | None = None,
         panels_dir: str | Path | None = None,
         user: str | None = None,
-        title: str = "statemachine-dist",
+        title: str = "fsm",
         reload_interval: float = 0.3,
     ) -> None:
         self.directory = directory
@@ -477,7 +477,7 @@ def create_app(bridge: UIBridge, *, local: bool) -> FastAPI:
             if machine is None:
                 continue
             params = []
-            for pname in host.cls.smd_params:
+            for pname in host.cls.fsm_params:
                 st = param_state(machine, pname)
                 params.append(
                     {
@@ -634,7 +634,7 @@ async def serve_ui(
         runtime.ownership,
         runtime=runtime,
         panels_dir=panels,
-        title=title or "statemachine-dist — " + ", ".join(runtime.domains),
+        title=title or "fsm — " + ", ".join(runtime.domains),
     )
     await bridge.start()
 

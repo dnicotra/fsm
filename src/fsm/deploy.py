@@ -1,4 +1,4 @@
-"""Loading machine modules and ``deploy.yaml`` files for ``statemachine-dist run``.
+"""Loading machine modules and ``deploy.yaml`` files for ``fsm run``.
 
 A machine file either defines ``MACHINES = [...]`` (classes and ``instance(...)`` specs) or
 simply defines ``DistributedStateMachine`` subclasses with a ``domain=``; every such class
@@ -68,7 +68,7 @@ def machine_specs(module: ModuleType) -> list[MachineSpec]:
         if (
             isinstance(value, type)
             and issubclass(value, DistributedStateMachine)
-            and value.smd_domain is not None
+            and value.fsm_domain is not None
             and value.__module__ == module.__name__
             and value.states
         ):

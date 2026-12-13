@@ -30,7 +30,7 @@ from .base import (
 
 __all__ = ["MemoryBus", "MemoryTransport"]
 
-log = logging.getLogger("statemachine_dist.transport.memory")
+log = logging.getLogger("fsm.transport.memory")
 
 
 @dataclass

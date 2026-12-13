@@ -4,7 +4,7 @@
 
 Use one [nats-server](https://docs.nats.io/running-a-nats-service/introduction) with
 JetStream enabled (`nats-server -js`, or `jetstream {}` in its config). JetStream holds the
-`smd_owners` key-value bucket used for ownership leases; everything else is core NATS.
+`fsm_owners` key-value bucket used for ownership leases; everything else is core NATS.
 
 ## Splitting the tree
 
@@ -13,8 +13,8 @@ process per instrument PC hosts the domains of the instruments plugged into it, 
 coordinators run wherever is convenient:
 
 ```console
-pc-a$ statemachine-dist run lab.py -d PSU -d TEMP --bus nats://pc-a:4222 --ui
-pc-b$ statemachine-dist run lab.py -d DAQ -d LAB  --bus nats://pc-a:4222 --ui
+pc-a$ fsm run lab.py -d PSU -d TEMP --bus nats://pc-a:4222 --ui
+pc-b$ fsm run lab.py -d DAQ -d LAB  --bus nats://pc-a:4222 --ui
 ```
 
 ## deploy.yaml
@@ -36,7 +36,7 @@ machines:             # constructor kwargs per instance, by full name
 ```
 
 ```console
-$ statemachine-dist run lab.py --config deploy.yaml --ui
+$ fsm run lab.py --config deploy.yaml --ui
 ```
 
 ## What happens when things fail

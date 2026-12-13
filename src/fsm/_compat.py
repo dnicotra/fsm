@@ -38,7 +38,7 @@ __all__ = [
 class WhenTransitionList(TransitionList):
     """A ``TransitionList`` that can be marked automatic with :meth:`when`."""
 
-    smd_when: Predicate | None = None
+    fsm_when: Predicate | None = None
 
     def when(self, predicate: Predicate) -> WhenTransitionList:
         """Fire these transitions automatically whenever ``predicate`` holds while the
@@ -47,7 +47,7 @@ class WhenTransitionList(TransitionList):
 
         if not isinstance(predicate, _Predicate):
             raise TypeError(f".when() expects a predicate, got {predicate!r}")
-        self.smd_when = predicate
+        self.fsm_when = predicate
         return self
 
     def __or__(self, other: Any) -> WhenTransitionList:
@@ -91,7 +91,7 @@ class _WhenBuilder:
 class DistState(State):
     """A ``State`` whose ``to``/``from_`` builders return :class:`WhenTransitionList`.
 
-    Users may import it as ``statemachine_dist.State``; plain ``statemachine.State``
+    Users may import it as ``fsm.State``; plain ``statemachine.State``
     instances in a ``DistributedStateMachine`` body are converted automatically.
     """
 
@@ -126,7 +126,7 @@ class FunctionLike:
     __qualname__: str
 
     def _init_function_like(self, label: str) -> None:
-        name = f"_smd_{label}_{next(_counter)}"
+        name = f"_fsm_{label}_{next(_counter)}"
         # Instance attributes read by the library's CallbackSpec/SignatureAdapter.
         self.__dict__["__name__"] = name
         self.__dict__["__qualname__"] = name

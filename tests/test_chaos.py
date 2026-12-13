@@ -1,7 +1,7 @@
 """Chaos test: the example lab across three OS processes while processes are killed and
 restarted and their NATS connections are cut and restored at random.
 
-Duration: ``SMD_CHAOS_SECONDS`` (default 15 s; CI uses 20 s). Invariants checked:
+Duration: ``FSM_CHAOS_SECONDS`` (default 15 s; CI uses 20 s). Invariants checked:
 
 1. no proxy reports a non-DEAD state for a dead (killed or cut-off) machine for longer than
    ``3 * hb + eps``;
@@ -24,9 +24,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from statemachine_dist import DistError, Tree
-from statemachine_dist.messages import SnapshotReply, SnapshotRequest, decode, encode
-from statemachine_dist.proxies import DEAD, UNKNOWN, RemoteMachine, rpc_subject
+from fsm import DistError, Tree
+from fsm.messages import SnapshotReply, SnapshotRequest, decode, encode
+from fsm.proxies import DEAD, UNKNOWN, RemoteMachine, rpc_subject
 
 from .conftest import LAB_FILE, ROOT, NatsServer, _free_port
 
@@ -110,7 +110,7 @@ class Group:
         cmd = [
             sys.executable,
             "-m",
-            "statemachine_dist.cli",
+            "fsm.cli",
             "run",
             str(LAB_FILE),
             "--bus",
@@ -149,8 +149,8 @@ async def truth(tree: Tree, name: str) -> str | None:
 
 
 async def test_chaos(fresh_nats_server: NatsServer) -> None:
-    duration = float(os.environ.get("SMD_CHAOS_SECONDS", "15"))
-    rng = random.Random(int(os.environ.get("SMD_CHAOS_SEED", str(int(time.time())))))
+    duration = float(os.environ.get("FSM_CHAOS_SECONDS", "15"))
+    rng = random.Random(int(os.environ.get("FSM_CHAOS_SEED", str(int(time.time())))))
     groups = {g: Group(g, TcpProxy(fresh_nats_server.port)) for g in GROUPS}
     for g in groups.values():
         await g.proxy.start()
@@ -285,7 +285,7 @@ async def test_chaos(fresh_nats_server: NatsServer) -> None:
             f"chaos: {len(rule_errors)} automatic to_error, "
             f"{sum(len(g.windows) for g in groups.values())} outages"
         )
-        if os.environ.get("SMD_CHAOS_DEBUG"):
+        if os.environ.get("FSM_CHAOS_DEBUG"):
             print(
                 "rule_errors",
                 rule_errors,
@@ -329,7 +329,7 @@ async def deterministic_phase(observer, groups, rule_errors, violations, converg
                 await lab.send("configure", timeout=3)
                 configured = True
         except Exception as err:
-            if os.environ.get("SMD_CHAOS_DEBUG"):
+            if os.environ.get("FSM_CHAOS_DEBUG"):
                 print("deterministic phase:", state, type(err).__name__, err)
             await asyncio.sleep(0.1)
     await lab.wait_for("ready", timeout=5)

@@ -2,7 +2,7 @@
 
 States are laid out in columns by distance from the initial state; each state is a
 ``<g class="sm-st" data-state="ID">`` so the browser can highlight the active one by toggling
-a CSS class. For publication-quality diagrams use ``statemachine-dist diagram`` (Graphviz).
+a CSS class. For publication-quality diagrams use ``fsm diagram`` (Graphviz).
 """
 
 from __future__ import annotations

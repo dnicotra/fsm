@@ -1,4 +1,4 @@
-"""Exceptions raised by statemachine-dist.
+"""Exceptions raised by fsm.
 
 Transition rejections keep the library's own type,
 :class:`statemachine.exceptions.TransitionNotAllowed`, so user code catches the same
@@ -28,7 +28,7 @@ __all__ = [
 
 
 class DistError(Exception):
-    """Base class for every statemachine-dist specific error."""
+    """Base class for every fsm specific error."""
 
 
 class TransportError(DistError):

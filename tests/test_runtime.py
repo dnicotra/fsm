@@ -9,7 +9,7 @@ import time
 import pytest
 from statemachine import State
 
-from statemachine_dist import (
+from fsm import (
     CommandTimeout,
     DistributedStateMachine,
     MachineDead,
@@ -18,7 +18,7 @@ from statemachine_dist import (
     Tree,
     UnknownMachine,
 )
-from statemachine_dist.testing import TreeFactory
+from fsm.testing import TreeFactory
 
 from .helpers import eventually
 
@@ -90,7 +90,7 @@ async def test_blocking_reader_does_not_stall_other_machines(tree_factory: TreeF
     # sync callbacks and readers run in the machine's own worker thread
     slow = await tree.get("SLOW::Slow")
     await slow.send("go", timeout=5)
-    assert all(name.startswith("smd-Slow") for name in slow_machine.threads)  # type: ignore[attr-defined]
+    assert all(name.startswith("fsm-Slow") for name in slow_machine.threads)  # type: ignore[attr-defined]
 
 
 async def test_commands_are_processed_in_order(tree_factory: TreeFactory) -> None:

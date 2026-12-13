@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ title }}{% endblock %}</title>
-<link rel="stylesheet" href="/static/smd.css">
+<link rel="stylesheet" href="/static/fsm.css">
 <script src="/static/htmx.min.js" defer></script>
-<script src="/static/smd.js" defer></script>
+<script src="/static/fsm.js" defer></script>
 </head>
 <body class="{{ 'sm-local' if local else 'sm-overview-page' }}">
 <header class="sm-top">
@@ -15,7 +15,7 @@
     {% if local %}<span class="sm-badge local">LOCAL EXPERT VIEW</span>
     {% else %}<a href="/">overview</a> <a href="/tree">tree</a>{% endif %}
   </nav>
-  <label class="sm-user">operator <input id="smd-user" size="12" {% if local %}disabled{% endif %}></label>
+  <label class="sm-user">operator <input id="fsm-user" size="12" {% if local %}disabled{% endif %}></label>
   <span class="sm-conn" title="connection to the bridge"></span>
 </header>
 <main>{% block main %}{% endblock %}</main>

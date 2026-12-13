@@ -1,6 +1,6 @@
 """Exporting parameter values to external systems.
 
-statemachine-dist stores nothing: a runtime calls ``on_parameter_change`` callbacks for
+fsm stores nothing: a runtime calls ``on_parameter_change`` callbacks for
 every published parameter change of the machines it hosts (and ``on_state_change`` for
 transitions), and exporters forward them. Two examples ship here, without extra
 dependencies:
@@ -13,11 +13,11 @@ dependencies:
 Usage::
 
     runtime = DomainRuntime(transport, machines)
-    InfluxLineExporter.to_influxdb("http://influx:8086", org="lab", bucket="smd",
+    InfluxLineExporter.to_influxdb("http://influx:8086", org="lab", bucket="fsm",
                                    token="...").attach(runtime)
     await PrometheusExporter(port=9108).attach(runtime)
 
-or from the command line: ``statemachine-dist run lab.py --prometheus 9108``.
+or from the command line: ``fsm run lab.py --prometheus 9108``.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 __all__ = ["InfluxLineExporter", "PrometheusExporter", "influx_line", "on_parameter_change"]
 
-log = logging.getLogger("statemachine_dist.exporters")
+log = logging.getLogger("fsm.exporters")
 
 
 def on_parameter_change(runtime: DomainRuntime, callback: Callable[[ParameterChange], Any]) -> None:
@@ -67,11 +67,11 @@ def _field(value: Any) -> str | None:
     return None
 
 
-def influx_line(change: ParameterChange, measurement: str = "smd") -> str | None:
+def influx_line(change: ParameterChange, measurement: str = "fsm") -> str | None:
     """One InfluxDB line for ``change`` (``None`` for values with no line-protocol form).
 
     >>> influx_line(ParameterChange("PSU::ps1", "voltage", 12.5, "ok", 1.5, "V"))
-    'smd,machine=PSU::ps1,param=voltage,quality=ok,unit=V value=12.5 1500000000'
+    'fsm,machine=PSU::ps1,param=voltage,quality=ok,unit=V value=12.5 1500000000'
     """
     value = _field(change.value)
     if value is None:
@@ -97,7 +97,7 @@ class InfluxLineExporter:
         self,
         write: Callable[[str], None],
         *,
-        measurement: str = "smd",
+        measurement: str = "fsm",
         flush_interval: float = 1.0,
         max_batch: int = 5000,
     ) -> None:
@@ -178,9 +178,9 @@ def _label(value: str) -> str:
 class PrometheusExporter:
     """Serves ``/metrics`` in the Prometheus text format.
 
-    * ``smd_param{machine,param,unit}`` — last numeric value of every parameter;
-    * ``smd_param_ok{machine,param}`` — 1 if its quality is ``ok``, else 0;
-    * ``smd_state{machine,state}`` — 1 for the machine's current state.
+    * ``fsm_param{machine,param,unit}`` — last numeric value of every parameter;
+    * ``fsm_param_ok{machine,param}`` — 1 if its quality is ``ok``, else 0;
+    * ``fsm_state{machine,state}`` — 1 for the machine's current state.
     """
 
     def __init__(self, port: int = 9108, host: str = "0.0.0.0") -> None:
@@ -208,23 +208,23 @@ class PrometheusExporter:
 
     def render(self) -> str:
         """The metrics page."""
-        out = ["# HELP smd_param Last value of a machine parameter.", "# TYPE smd_param gauge"]
+        out = ["# HELP fsm_param Last value of a machine parameter.", "# TYPE fsm_param gauge"]
         for (m, p), (v, _, unit) in sorted(self.values.items()):
             out.append(
-                f'smd_param{{machine="{_label(m)}",param="{_label(p)}",'
+                f'fsm_param{{machine="{_label(m)}",param="{_label(p)}",'
                 f'unit="{_label(unit or "")}"}} {v!r}'
             )
         out += [
-            "# HELP smd_param_ok 1 if the parameter's quality is ok.",
-            "# TYPE smd_param_ok gauge",
+            "# HELP fsm_param_ok 1 if the parameter's quality is ok.",
+            "# TYPE fsm_param_ok gauge",
         ]
         for (m, p), (_, q, _) in sorted(self.values.items()):
             out.append(
-                f'smd_param_ok{{machine="{_label(m)}",param="{_label(p)}"}} {1 if q == "ok" else 0}'
+                f'fsm_param_ok{{machine="{_label(m)}",param="{_label(p)}"}} {1 if q == "ok" else 0}'
             )
-        out += ["# HELP smd_state Current state of a machine (1).", "# TYPE smd_state gauge"]
+        out += ["# HELP fsm_state Current state of a machine (1).", "# TYPE fsm_state gauge"]
         for m, s in sorted(self.states.items()):
-            out.append(f'smd_state{{machine="{_label(m)}",state="{_label(s)}"}} 1')
+            out.append(f'fsm_state{{machine="{_label(m)}",state="{_label(s)}"}} 1')
         out.append(f"# generated {time.time():.3f}")
         return "\n".join(out) + "\n"
 
@@ -259,7 +259,7 @@ class PrometheusExporter:
             if host.machine is None:
                 continue
             self.states[name] = host.state
-            for pname, param in host.cls.smd_params.items():
+            for pname, param in host.cls.fsm_params.items():
                 st = param_state(host.machine, pname)
                 self.on_param(ParameterChange(name, pname, st.value, st.quality, st.ts, param.unit))
         self._server = await asyncio.start_server(self._handle, self.host, self.port)

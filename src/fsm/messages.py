@@ -171,7 +171,7 @@ class Heartbeat(BaseModel):
 
 
 class Lease(BaseModel):
-    """Ownership lease stored in the ``smd_owners`` KV bucket."""
+    """Ownership lease stored in the ``fsm_owners`` KV bucket."""
 
     user: str
     ts: float = Field(default_factory=now)

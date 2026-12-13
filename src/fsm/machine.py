@@ -43,7 +43,7 @@ __all__ = [
     "registry",
 ]
 
-log = logging.getLogger("statemachine_dist.machine")
+log = logging.getLogger("fsm.machine")
 
 R = TypeVar("R")
 
@@ -55,7 +55,7 @@ class MachineRegistry:
     """The explicit registry of machine classes declared with ``domain=``.
 
     This is the only global mutable state of the package. Tests get a fresh registry via
-    the ``smd_registry`` fixture (see :mod:`statemachine_dist.testing`).
+    the ``fsm_registry`` fixture (see :mod:`fsm.testing`).
     """
 
     def __init__(self) -> None:
@@ -63,13 +63,13 @@ class MachineRegistry:
 
     def register(self, cls: type[DistributedStateMachine]) -> None:
         """Register ``cls`` under its default full name (later definitions win)."""
-        if cls.smd_domain is None:
+        if cls.fsm_domain is None:
             return
-        self._classes[cls.smd_default_name()] = cls
+        self._classes[cls.fsm_default_name()] = cls
 
     def classes(self, domain: str | None = None) -> list[type[DistributedStateMachine]]:
         """Registered classes, optionally filtered by domain."""
-        return [c for c in self._classes.values() if domain is None or c.smd_domain == domain]
+        return [c for c in self._classes.values() if domain is None or c.fsm_domain == domain]
 
     def get(self, name: str) -> type[DistributedStateMachine]:
         """Class registered under full name ``name``."""
@@ -77,7 +77,7 @@ class MachineRegistry:
 
     def domains(self) -> list[str]:
         """Every domain with at least one registered class."""
-        return sorted({c.smd_domain for c in self._classes.values() if c.smd_domain})
+        return sorted({c.fsm_domain for c in self._classes.values() if c.fsm_domain})
 
     def clear(self) -> None:
         """Forget every class."""
@@ -110,10 +110,10 @@ class MachineSpec:
     @property
     def full_name(self) -> str:
         """``DOMAIN::name``."""
-        domain = self.domain or self.cls.smd_domain
+        domain = self.domain or self.cls.fsm_domain
         if domain is None:
             raise ValueError(f"{self.cls.__name__} has no domain (use domain= in the class)")
-        return f"{domain}::{self.name or self.cls.smd_basename}"
+        return f"{domain}::{self.name or self.cls.fsm_basename}"
 
     @property
     def domain_name(self) -> str:
@@ -151,7 +151,7 @@ class _Hosting:
 
 
 _HOSTING: contextvars.ContextVar[_Hosting | None] = contextvars.ContextVar(
-    "smd_hosting", default=None
+    "fsm_hosting", default=None
 )
 
 
@@ -201,17 +201,17 @@ class MachineBinding:
 
 def binding(machine: Any) -> MachineBinding:
     """Return the machine's :class:`MachineBinding` (creating an unhosted one)."""
-    b: MachineBinding | None = machine.__dict__.get("_smd_binding")
+    b: MachineBinding | None = machine.__dict__.get("_fsm_binding")
     if b is None:
-        b = MachineBinding(machine, None, type(machine).smd_default_name())
-        machine.__dict__["_smd_binding"] = b
+        b = MachineBinding(machine, None, type(machine).fsm_default_name())
+        machine.__dict__["_fsm_binding"] = b
     return b
 
 
 def publish_param(machine: Any, name: str, value: Any, quality: str, error: str | None) -> bool:
     """Record a new parameter value/quality; publish it if hosted. Returns whether it
     changed."""
-    param: Param[Any] = type(machine).smd_params[name]
+    param: Param[Any] = type(machine).fsm_params[name]
     st = param_state(machine, name)
     changed = st.quality != quality or param.changed(st.value, value) or st.error != error
     if not changed:
@@ -263,21 +263,21 @@ class DistributedMeta(StateMachineMetaclass):
         params: dict[str, Param[Any]] = {}
         rels: dict[str, Relationship] = {}
         for base in reversed(cls.__mro__[1:]):
-            params.update(getattr(base, "smd_params", {}))
-            rels.update(getattr(base, "smd_relationships", {}))
-        rules: list[Rule] = list(getattr(cls, "smd_rules", []))
+            params.update(getattr(base, "fsm_params", {}))
+            rels.update(getattr(base, "fsm_relationships", {}))
+        rules: list[Rule] = list(getattr(cls, "fsm_rules", []))
         order = len(rules)
         for key, value in namespace.items():
             if isinstance(value, Param):
                 params[key] = value
             elif isinstance(value, Relationship):
                 rels[key] = value
-            elif isinstance(value, WhenTransitionList) and value.smd_when is not None:
+            elif isinstance(value, WhenTransitionList) and value.fsm_when is not None:
                 rules.append(
                     Rule(
                         event=key,
                         sources=frozenset(t.source.id for t in value.transitions),
-                        predicate=value.smd_when,
+                        predicate=value.fsm_when,
                         order=order,
                     )
                 )
@@ -287,9 +287,9 @@ class DistributedMeta(StateMachineMetaclass):
                 raise InvalidDefinition(
                     f"{name}.{attr}: the name is used by python-statemachine; rename it"
                 )
-        cls.smd_params = params
-        cls.smd_relationships = rels
-        cls.smd_rules = rules
+        cls.fsm_params = params
+        cls.fsm_relationships = rels
+        cls.fsm_rules = rules
         registry.register(cls)  # type: ignore[arg-type]
 
 
@@ -301,16 +301,16 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         name: default instance name (default: the class name). The full name is
             ``"DOMAIN::name"``.
 
-    Conventions: a :class:`~statemachine_dist.Monitored` ``x`` is read by ``read_x()``; a
-    :class:`~statemachine_dist.Setting` ``x`` is written by ``write_x(value)``. Synchronous
+    Conventions: a :class:`~fsm.Monitored` ``x`` is read by ``read_x()``; a
+    :class:`~fsm.Setting` ``x`` is written by ``write_x(value)``. Synchronous
     callbacks, readers and writers run in the machine's worker thread when hosted.
     """
 
-    smd_domain: ClassVar[str | None] = None
-    smd_basename: ClassVar[str] = ""
-    smd_params: ClassVar[dict[str, Param[Any]]] = {}
-    smd_relationships: ClassVar[dict[str, Relationship]] = {}
-    smd_rules: ClassVar[list[Rule]] = []
+    fsm_domain: ClassVar[str | None] = None
+    fsm_basename: ClassVar[str] = ""
+    fsm_params: ClassVar[dict[str, Param[Any]]] = {}
+    fsm_relationships: ClassVar[dict[str, Relationship]] = {}
+    fsm_rules: ClassVar[list[Rule]] = []
 
     def __init_subclass__(
         cls, domain: str | None = None, name: str | None = None, **kwargs: Any
@@ -318,20 +318,20 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         super().__init_subclass__(**kwargs)
         if domain is not None:
             _check_token(domain, "domain")
-            cls.smd_domain = domain
+            cls.fsm_domain = domain
         if name is not None:
             _check_token(name, "name")
-        cls.smd_basename = name or cls.__name__
+        cls.fsm_basename = name or cls.__name__
 
     @classmethod
-    def smd_default_name(cls) -> str:
+    def fsm_default_name(cls) -> str:
         """``DOMAIN::basename`` (or just the class name without a domain)."""
-        return f"{cls.smd_domain}::{cls.smd_basename}" if cls.smd_domain else cls.smd_basename
+        return f"{cls.fsm_domain}::{cls.fsm_basename}" if cls.fsm_domain else cls.fsm_basename
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         hosting = _HOSTING.get()
         if hosting is not None:
-            self.__dict__["_smd_binding"] = MachineBinding(self, hosting.host, hosting.name)
+            self.__dict__["_fsm_binding"] = MachineBinding(self, hosting.host, hosting.name)
             for attr in action_callback_names(type(self)):
                 if attr in self.__dict__:
                     continue
@@ -344,7 +344,7 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     # -- public helpers -------------------------------------------------------------------
 
     @property
-    def smd_name(self) -> str:
+    def fsm_name(self) -> str:
         """Full name ``DOMAIN::name`` of this instance."""
         return binding(self).name
 
@@ -390,6 +390,6 @@ def end_hosting(token: contextvars.Token[_Hosting | None]) -> None:
 
 def relationships_targets(cls: type[DistributedStateMachine]) -> Iterable[tuple[str, str]]:
     """``(kind, full_name)`` of every relationship target of ``cls``."""
-    for rel in cls.smd_relationships.values():
+    for rel in cls.fsm_relationships.values():
         for n in rel.names:
             yield rel.kind, n

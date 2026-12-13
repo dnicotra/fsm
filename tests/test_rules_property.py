@@ -9,7 +9,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from statemachine import State
 
-from statemachine_dist import (
+from fsm import (
     Children,
     DistributedStateMachine,
     TransitionNotAllowed,

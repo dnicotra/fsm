@@ -1,4 +1,4 @@
-"""Diagrams of machines and of the domain tree (``statemachine-dist diagram``).
+"""Diagrams of machines and of the domain tree (``fsm diagram``).
 
 Per-machine diagrams come from python-statemachine itself: Mermaid always, Graphviz
 DOT/SVG when ``pydot`` and the ``dot`` binary are installed (extra ``[diagrams]``). Without
@@ -47,7 +47,7 @@ def machine_diagram(spec: MachineSpec, fmt: str) -> str:
 def _edges(specs: Sequence[MachineSpec]) -> list[tuple[str, str, str]]:
     edges = []
     for spec in specs:
-        for rel in spec.cls.smd_relationships.values():
+        for rel in spec.cls.fsm_relationships.values():
             for target in rel.names:
                 edges.append((spec.full_name, target, "peer" if rel.kind == "peer" else "child"))
     return edges

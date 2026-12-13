@@ -14,7 +14,7 @@ import pytest
 from statemachine import State, StateMachine
 from statemachine.exceptions import TransitionNotAllowed
 
-from statemachine_dist import DistributedStateMachine
+from fsm import DistributedStateMachine
 
 BASES = [StateMachine, DistributedStateMachine]
 

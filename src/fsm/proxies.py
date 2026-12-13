@@ -69,7 +69,7 @@ __all__ = [
     "split_name",
 ]
 
-log = logging.getLogger("statemachine_dist.proxies")
+log = logging.getLogger("fsm.proxies")
 
 UNKNOWN = "UNKNOWN"
 """Pseudo-state: no trusted information yet (waiting for a snapshot)."""
@@ -120,17 +120,17 @@ def expand_names(pattern: str) -> list[str]:
 def subject_base(full: str) -> str:
     """Internal subject prefix of a machine's publications (never shown to users)."""
     domain, name = split_name(full)
-    return f"smd.{domain}.{name}"
+    return f"fsm.{domain}.{name}"
 
 
 def rpc_subject(full: str, kind: str) -> str:
     """Subject of a machine's ``cmd`` / ``snapshot`` service.
 
-    Kept outside ``smd.<domain>.<name>.>`` so that a proxy's subscription to the
+    Kept outside ``fsm.<domain>.<name>.>`` so that a proxy's subscription to the
     publications never counts as a responder (see decisions.md, D14).
     """
     domain, name = split_name(full)
-    return f"smd.{domain}._rpc.{name}.{kind}"
+    return f"fsm.{domain}._rpc.{name}.{kind}"
 
 
 def state_matches(state: str, wanted: str) -> bool:
@@ -421,7 +421,7 @@ class Directory:
         if self._started:
             return
         self._started = True
-        self._hb_sub = await self.transport.subscribe("smd.*._hb", self._on_heartbeat)
+        self._hb_sub = await self.transport.subscribe("fsm.*._hb", self._on_heartbeat)
         self._watchdog = asyncio.get_running_loop().create_task(self._watch())
         self.transport.add_connection_listener(self._on_connection)
 

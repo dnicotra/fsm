@@ -1,5 +1,5 @@
 """Simulated instruments (no test dependencies): use them to develop and demo machines
-without hardware. Also available from :mod:`statemachine_dist.testing`."""
+without hardware. Also available from :mod:`fsm.testing`."""
 
 from __future__ import annotations
 

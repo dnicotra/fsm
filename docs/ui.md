@@ -1,6 +1,6 @@
 # Web UI
 
-`statemachine-dist run FILE --ui [--ui-port 8080] [--local-port 8081] [--panels DIR]`
+`fsm run FILE --ui [--ui-port 8080] [--local-port 8081] [--panels DIR]`
 serves two views from the runtime process. The browser talks JSON over a WebSocket to the
 server, which subscribes only to the machines the open page shows; it never talks to the
 bus. Every write goes through the same proxy API as Python code (`send`, `set`), as the
@@ -37,7 +37,7 @@ current state highlighted.
 ### 2. Per-machine layout
 
 ```python
-from statemachine_dist.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
+from fsm.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
 
 class PowerSupply(DistributedStateMachine, domain="PSU"):
     class Panel:

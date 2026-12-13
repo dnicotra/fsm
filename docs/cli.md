@@ -1,7 +1,7 @@
 # Command line
 
-Every client command takes `--bus URL` (or the `SMD_BUS` environment variable; default
-`nats://127.0.0.1:4222`). Commands that act on machines take `--as USER` (or `SMD_USER`;
+Every client command takes `--bus URL` (or the `FSM_BUS` environment variable; default
+`nats://127.0.0.1:4222`). Commands that act on machines take `--as USER` (or `FSM_USER`;
 default `user@host`). Refused operations exit with status 1 and print the reason
 (`TransitionNotAllowed`, `NotOwner`, `SettingRejected`, `MachineDead`...).
 
@@ -19,14 +19,14 @@ default `user@host`). Refused operations exit with status 1 and print the reason
 | `diagram FILE [-o out.svg|out.dot|out.md]` | per-machine diagrams (python-statemachine) and the domain tree |
 
 ```console
-$ statemachine-dist tree
+$ fsm tree
 LAB::Measurement  ready  owner=alice
 ├─ PSU::PowerSupply  on  owner=alice
 ├─ TEMP::Chiller  stable  owner=alice
 ├─ DAQ::Digitizer  idle  owner=alice
 ├─ HV::ch00  on  owner=alice
 └─ HV::ch01  on  (excluded)
-$ statemachine-dist send LAB::Measurement start --as bob
+$ fsm send LAB::Measurement start --as bob
 error: NotOwner: LAB::Measurement is owned by alice; bob may not send 'start'
 ```
 

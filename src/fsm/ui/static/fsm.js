@@ -1,4 +1,4 @@
-/* statemachine-dist browser client.
+/* fsm browser client.
  *
  * One WebSocket per page (to the bridge, never to the bus), reference-counted
  * subscriptions per machine, and the <sm-*> custom elements used by generated panels,
@@ -90,7 +90,7 @@
       this.ws = ws;
       ws.onopen = () => {
         document.body.classList.remove("sm-offline");
-        const stored = localStorage.getItem("smd-user");
+        const stored = localStorage.getItem("fsm-user");
         if (stored) this.raw({ op: "user", user: stored });
         const names = [...this.listeners.keys()];
         if (names.length) this.raw({ op: "sub", names });
@@ -180,7 +180,7 @@
         case "hello":
           this.user = m.user;
           this.local = m.local;
-          document.dispatchEvent(new CustomEvent("smd-hello", { detail: m }));
+          document.dispatchEvent(new CustomEvent("fsm-hello", { detail: m }));
           return;
         case "reply": {
           const p = this.pending.get(m.id);
@@ -195,7 +195,7 @@
           return;
         }
         case "reload":
-          document.dispatchEvent(new CustomEvent("smd-reload", { detail: m }));
+          document.dispatchEvent(new CustomEvent("fsm-reload", { detail: m }));
           return;
         case "machine": {
           const old = this.machines.get(m.name);
@@ -235,22 +235,22 @@
   }
 
   const client = new Client();
-  window.smd = client;
+  window.fsm = client;
 
   /* ------------------------------------------------------------- user field -- */
 
-  document.addEventListener("smd-hello", (e) => {
-    const input = document.getElementById("smd-user");
+  document.addEventListener("fsm-hello", (e) => {
+    const input = document.getElementById("fsm-user");
     if (!input) return;
     input.value = e.detail.user;
     input.onchange = () => {
-      localStorage.setItem("smd-user", input.value);
+      localStorage.setItem("fsm-user", input.value);
       client.request("user", { user: input.value }).then((u) => { input.value = u; });
     };
   });
 
   /* Hot reload: reload when a panel used by this page changed. */
-  document.addEventListener("smd-reload", (e) => {
+  document.addEventListener("fsm-reload", (e) => {
     const used = new Set([...document.querySelectorAll("[data-panel]")].map((n) => n.dataset.panel));
     for (const inc of document.querySelectorAll("sm-include")) used.add((inc.getAttribute("src") || "").replace(/\.html$/, ""));
     if (location.pathname === "/" ) used.add("overview");

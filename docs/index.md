@@ -1,9 +1,9 @@
-# statemachine-dist
+# fsm
 
 **A lightweight, pure-Python way to run hierarchical, distributed state machines with
 their key parameters — for when Tango Controls or EPICS is too much.**
 
-statemachine-dist extends [python-statemachine](https://github.com/fgmacedo/python-statemachine):
+fsm extends [python-statemachine](https://github.com/fgmacedo/python-statemachine):
 a `DistributedStateMachine` *is* a `StateMachine`. Give it a domain, relationships
 (`Child`, `Children`, `Peer`), parameters (`Monitored`, `Setting`) and `.when()` rules, and
 it can run in its own process on the PC its instrument is attached to, coordinated by

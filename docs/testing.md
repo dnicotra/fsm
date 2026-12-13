@@ -3,12 +3,12 @@
 Enable the fixtures in your `conftest.py`:
 
 ```python
-pytest_plugins = ["statemachine_dist.testing"]
+pytest_plugins = ["fsm.testing"]
 ```
 
 ```python
 import pytest
-from statemachine_dist.testing import FakeInstrument
+from fsm.testing import FakeInstrument
 
 @pytest.mark.machines(Measurement, PowerSupply, Chiller, hb_interval=0.1)
 async def test_trip(tree):
@@ -22,7 +22,7 @@ async def test_trip(tree):
 
 - `tree` — a started `Tree.local` of the machines named by `@pytest.mark.machines(...)`;
   `tree_factory(*machines, **kwargs)` builds more. Trees are closed after the test.
-- `smd_registry` (automatic) — a fresh machine registry per test.
+- `fsm_registry` (automatic) — a fresh machine registry per test.
 - `FakeInstrument` — a thread-safe SCPI-flavoured simulator with blocking latency and fault
   injection (`fail()`, `heal()`); subclass it and override `compute()` for physics.
 - Fault injection on local trees: `await tree.kill("PSU")` (process crash),
@@ -35,7 +35,7 @@ async def test_trip(tree):
 ```console
 $ pytest                     # everything; NATS tests are skipped without nats-server
 $ pytest -m "not nats"       # in-process only
-$ SMD_CHAOS_SECONDS=120 pytest tests/test_chaos.py
+$ FSM_CHAOS_SECONDS=120 pytest tests/test_chaos.py
 ```
 
 The example-lab integration tests run twice: in one process on the in-memory bus, and

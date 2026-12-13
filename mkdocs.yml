@@ -1,4 +1,4 @@
-site_name: statemachine-dist
+site_name: fsm
 site_description: Hierarchical, distributed state machines on python-statemachine
 repo_url: https://github.com/dnicotra/fsm
 docs_dir: docs

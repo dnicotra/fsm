@@ -28,7 +28,7 @@ KVHandler = Callable[[str, "bytes | None"], Awaitable[None]]
 ConnectionListener = Callable[[bool], Awaitable[None]]
 """Called with ``True`` on (re)connection and ``False`` on disconnection."""
 
-DEFAULT_BUCKET = "smd_owners"
+DEFAULT_BUCKET = "fsm_owners"
 
 
 class KeyExists(Exception):

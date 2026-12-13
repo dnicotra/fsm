@@ -63,13 +63,13 @@ def _choices(tp: Any) -> list[Any] | None:
 
 def param_state(machine: Any, name: str) -> ParamState:
     """Return (creating if needed) the runtime state of parameter ``name`` on ``machine``."""
-    store: dict[str, ParamState] | None = machine.__dict__.get("_smd_params")
+    store: dict[str, ParamState] | None = machine.__dict__.get("_fsm_params")
     if store is None:
         store = {}
-        machine.__dict__["_smd_params"] = store
+        machine.__dict__["_fsm_params"] = store
     st = store.get(name)
     if st is None:
-        param = type(machine).smd_params[name]
+        param = type(machine).fsm_params[name]
         st = ParamState(value=param.default, every=param.every, ts=time.time())
         store[name] = st
     return st

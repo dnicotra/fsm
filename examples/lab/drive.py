@@ -1,7 +1,7 @@
 """Drive the example lab from Python: python examples/lab/drive.py [nats://host:4222]
 
 Without an argument the whole lab runs inside this process (in-memory bus); with a bus URL
-it connects to a lab started with `statemachine-dist run ... --bus URL`.
+it connects to a lab started with `fsm run ... --bus URL`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import asyncio
 import sys
 
 import lab
-from statemachine_dist import Tree
+from fsm import Tree
 
 
 async def main(bus: str | None) -> None:

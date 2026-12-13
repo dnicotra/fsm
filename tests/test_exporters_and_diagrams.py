@@ -8,10 +8,10 @@ from pathlib import Path
 
 import httpx
 
-from statemachine_dist import DomainRuntime
-from statemachine_dist.exporters import InfluxLineExporter, PrometheusExporter, influx_line
-from statemachine_dist.runtime import ParameterChange
-from statemachine_dist.transport.memory import MemoryBus
+from fsm import DomainRuntime
+from fsm.exporters import InfluxLineExporter, PrometheusExporter, influx_line
+from fsm.runtime import ParameterChange
+from fsm.transport.memory import MemoryBus
 
 from .conftest import LAB_FILE, ROOT
 from .helpers import eventually
@@ -19,15 +19,15 @@ from .helpers import eventually
 
 def test_influx_line_protocol() -> None:
     line = influx_line(ParameterChange("PSU::ps 1", "v,set", 12.5, "ok", 1.5, "V"))
-    assert line == r"smd,machine=PSU::ps\ 1,param=v\,set,quality=ok,unit=V value=12.5 1500000000"
+    assert line == r"fsm,machine=PSU::ps\ 1,param=v\,set,quality=ok,unit=V value=12.5 1500000000"
     assert influx_line(ParameterChange("A::b", "n", 3, "ok", 2.0)) == (
-        "smd,machine=A::b,param=n,quality=ok value=3i 2000000000"
+        "fsm,machine=A::b,param=n,quality=ok value=3i 2000000000"
     )
     assert influx_line(ParameterChange("A::b", "s", 'say "hi"', "ok", 0.0)).endswith(
         'value="say \\"hi\\"" 0'
     )
     assert influx_line(ParameterChange("A::b", "f", True, "error", 0.0)).startswith(
-        "smd,machine=A::b,param=f,quality=error value=true"
+        "fsm,machine=A::b,param=f,quality=error value=true"
     )
     assert influx_line(ParameterChange("A::b", "x", None, "ok", 0.0)) is None
     assert influx_line(ParameterChange("A::b", "x", float("nan"), "ok", 0.0)) is None
@@ -48,9 +48,9 @@ async def test_exporters_on_a_running_lab() -> None:
         async with httpx.AsyncClient() as http:
             text = (await http.get(f"http://127.0.0.1:{prom.port}/metrics")).text
             assert (await http.get(f"http://127.0.0.1:{prom.port}/")).status_code == 404
-        assert 'smd_state{machine="PSU::PowerSupply",state="on"} 1' in text
-        assert 'smd_param{machine="TEMP::Chiller",param="temp",unit="°C"}' in text
-        assert 'smd_param_ok{machine="PSU::PowerSupply",param="voltage"} 1' in text
+        assert 'fsm_state{machine="PSU::PowerSupply",state="on"} 1' in text
+        assert 'fsm_param{machine="TEMP::Chiller",param="temp",unit="°C"}' in text
+        assert 'fsm_param_ok{machine="PSU::PowerSupply",param="voltage"} 1' in text
     finally:
         await influx.close()
         await prom.close()
@@ -58,7 +58,7 @@ async def test_exporters_on_a_running_lab() -> None:
 
 
 def _cmd(event: str):  # type: ignore[no-untyped-def]
-    from statemachine_dist.messages import CommandMsg
+    from fsm.messages import CommandMsg
 
     return CommandMsg(machine="PSU::PowerSupply", event=event, sender="test")
 
@@ -66,7 +66,7 @@ def _cmd(event: str):  # type: ignore[no-untyped-def]
 def test_diagram_command(tmp_path: Path) -> None:
     def run(*args: str) -> str:
         proc = subprocess.run(
-            [sys.executable, "-m", "statemachine_dist.cli", "diagram", str(LAB_FILE), *args],
+            [sys.executable, "-m", "fsm.cli", "diagram", str(LAB_FILE), *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -92,6 +92,6 @@ def test_diagram_command(tmp_path: Path) -> None:
 def test_doctest_examples() -> None:
     import doctest
 
-    from statemachine_dist import exporters
+    from fsm import exporters
 
     assert doctest.testmod(exporters).failed == 0

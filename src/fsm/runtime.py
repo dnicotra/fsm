@@ -64,14 +64,14 @@ if TYPE_CHECKING:
 
 __all__ = ["DomainRuntime", "MachineHost", "ParameterChange"]
 
-log = logging.getLogger("statemachine_dist.runtime")
+log = logging.getLogger("fsm.runtime")
 
 R = TypeVar("R")
 
 
 @dataclass(frozen=True)
 class ParameterChange:
-    """Passed to ``on_parameter_change`` callbacks (see :mod:`statemachine_dist.exporters`)."""
+    """Passed to ``on_parameter_change`` callbacks (see :mod:`fsm.exporters`)."""
 
     machine: str
     param: str
@@ -124,11 +124,11 @@ class MachineHost:
         self.domain, self.short = split_name(self.name)
         self.cls = spec.cls
         self.machine: DistributedStateMachine | None = None
-        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"smd-{self.short}")
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"fsm-{self.short}")
         self.seq = 0
         self.excluded: set[str] = set()
         self.manual = False
-        self.rules = RuleEngine(self.cls.smd_rules)
+        self.rules = RuleEngine(self.cls.fsm_rules)
         self.last_rule_error: str | None = None
         self.rule_errors: list[str] = []
         self.local_log: collections.deque[LogRecord] = collections.deque(maxlen=500)
@@ -162,7 +162,7 @@ class MachineHost:
         if inspect.isawaitable(result):
             await result
         self._transitions.clear()
-        for name in self.cls.smd_params:
+        for name in self.cls.fsm_params:
             param_state(machine, name)
         self._meta = build_meta(self.name, machine)
 
@@ -173,10 +173,10 @@ class MachineHost:
         self._subs.append(await t.serve(rpc_subject(self.name, "cmd"), self._on_command))
         self._subs.append(await t.serve(rpc_subject(self.name, "snapshot"), self._on_snapshot))
         loop = asyncio.get_running_loop()
-        self._tasks.append(loop.create_task(self._worker(), name=f"smd-worker-{self.name}"))
-        self._tasks.append(loop.create_task(self._drain_outbox(), name=f"smd-out-{self.name}"))
+        self._tasks.append(loop.create_task(self._worker(), name=f"fsm-worker-{self.name}"))
+        self._tasks.append(loop.create_task(self._drain_outbox(), name=f"fsm-out-{self.name}"))
         self._publish_state(force=True)
-        for name in self.cls.smd_params:
+        for name in self.cls.fsm_params:
             self._start_poll(name)
         self.started = True
         self.log("info", f"started in state {self.machine.state_name}")
@@ -184,7 +184,7 @@ class MachineHost:
     def connect_relationships(self) -> None:
         """Track every related machine and re-evaluate rules when one changes."""
         directory = self.runtime.directory
-        for rel in self.cls.smd_relationships.values():
+        for rel in self.cls.fsm_relationships.values():
             for n in rel.names:
                 remote = directory.get(n)
                 remote.add_listener(self._on_related_change)
@@ -215,7 +215,7 @@ class MachineHost:
     # -- helpers ------------------------------------------------------------------------
 
     def log(self, level: str, message: str) -> None:
-        """Log to ``statemachine_dist.runtime`` and to the local expert log."""
+        """Log to ``fsm.runtime`` and to the local expert log."""
         self.local_log.append(LogRecord(time.time(), level, message))
         getattr(log, level if level != "warn" else "warning")("%s: %s", self.name, message)
 
@@ -348,7 +348,7 @@ class MachineHost:
         """Full current state."""
         assert self.machine is not None
         params = {}
-        for name in self.cls.smd_params:
+        for name in self.cls.fsm_params:
             st = param_state(self.machine, name)
             params[name] = ParamValue(value=st.value, quality=st.quality, ts=st.ts, error=st.error)
         return SnapshotReply(
@@ -519,7 +519,7 @@ class MachineHost:
     async def set_param(self, name: str, value: Any, sender: str = "") -> Any:
         """Validate and write Setting ``name`` (owner side)."""
         assert self.machine is not None
-        param = self.cls.smd_params.get(name)
+        param = self.cls.fsm_params.get(name)
         if not isinstance(param, Setting):
             raise SettingRejected(f"{self.name} has no setting {name!r}")
         coerced = param.validate(value, self.active)
@@ -540,13 +540,13 @@ class MachineHost:
         if param_state(self.machine, name).every is None:
             return
         self._poll_tasks[name] = asyncio.get_running_loop().create_task(
-            self._poll(name), name=f"smd-poll-{self.name}.{name}"
+            self._poll(name), name=f"fsm-poll-{self.name}.{name}"
         )
 
     async def _poll(self, name: str) -> None:
         assert self.machine is not None
         machine = self.machine
-        param = self.cls.smd_params[name]
+        param = self.cls.fsm_params[name]
         reader = getattr(machine, f"read_{name}")
         st = param_state(machine, name)
         while True:
@@ -572,7 +572,7 @@ class MachineHost:
     def set_poll_interval(self, name: str, every: float | None) -> None:
         """Change a parameter's poll interval at runtime (expert action)."""
         assert self.machine is not None
-        if name not in self.cls.smd_params:
+        if name not in self.cls.fsm_params:
             raise CommandRejected(f"{self.name} has no parameter {name!r}")
         param_state(self.machine, name).every = every
         self.log("info", f"poll interval of {name} set to {every}")
@@ -588,7 +588,7 @@ class MachineHost:
             child = str(kw["child"])
             children = {
                 n
-                for rel in self.cls.smd_relationships.values()
+                for rel in self.cls.fsm_relationships.values()
                 if rel.kind != "peer"
                 for n in rel.names
             }
@@ -666,14 +666,14 @@ def build_meta(
         final_states=[s.id for s in cls.final_states],
         events=list(dict.fromkeys(ev for _, ev, _ in transitions)),
         transitions=transitions,
-        automatic=[r.event for r in cls.smd_rules],
+        automatic=[r.event for r in cls.fsm_rules],
         children=[
-            n for rel in cls.smd_relationships.values() if rel.kind != "peer" for n in rel.names
+            n for rel in cls.fsm_relationships.values() if rel.kind != "peer" for n in rel.names
         ],
         peers=[
-            n for rel in cls.smd_relationships.values() if rel.kind == "peer" for n in rel.names
+            n for rel in cls.fsm_relationships.values() if rel.kind == "peer" for n in rel.names
         ],
-        params=[p.meta() for p in cls.smd_params.values()],
+        params=[p.meta() for p in cls.fsm_params.values()],
         panel=panel,
     )
 
@@ -748,7 +748,7 @@ class DomainRuntime:
         if not self.hooks.params:
             return
         change = ParameterChange(
-            host.name, name, value, quality, ts, host.cls.smd_params[name].unit
+            host.name, name, value, quality, ts, host.cls.fsm_params[name].unit
         )
         for cb in self.hooks.params:
             try:
@@ -796,9 +796,9 @@ class DomainRuntime:
             await host.start()
         await self._heartbeat_once()
         loop = asyncio.get_running_loop()
-        self._tasks.append(loop.create_task(self._heartbeat_loop(), name="smd-heartbeat"))
+        self._tasks.append(loop.create_task(self._heartbeat_loop(), name="fsm-heartbeat"))
         if self.debug:
-            self._tasks.append(loop.create_task(self._lag_watchdog(), name="smd-lag-watchdog"))
+            self._tasks.append(loop.create_task(self._lag_watchdog(), name="fsm-lag-watchdog"))
         self.started = True
         if connect:
             self.connect_relationships()
@@ -846,7 +846,7 @@ class DomainRuntime:
                 host=self.hostname,
             )
             with contextlib.suppress(TransportError):
-                await self.transport.publish(f"smd.{domain}._hb", encode(hb))
+                await self.transport.publish(f"fsm.{domain}._hb", encode(hb))
 
     async def _heartbeat_loop(self) -> None:
         while True:

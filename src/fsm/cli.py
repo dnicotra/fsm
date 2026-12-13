@@ -1,4 +1,4 @@
-"""The ``statemachine-dist`` command line."""
+"""The ``fsm`` command line."""
 
 from __future__ import annotations
 
@@ -20,11 +20,11 @@ app = typer.Typer(
     help="Run and operate hierarchical, distributed state machines.",
 )
 
-log = logging.getLogger("statemachine_dist.cli")
+log = logging.getLogger("fsm.cli")
 
 DEFAULT_BUS = "nats://127.0.0.1:4222"
 
-BusOpt = Annotated[str, typer.Option("--bus", envvar="SMD_BUS", help="Bus URL (nats://host:port).")]
+BusOpt = Annotated[str, typer.Option("--bus", envvar="FSM_BUS", help="Bus URL (nats://host:port).")]
 
 
 @app.callback()
@@ -48,7 +48,7 @@ def run(
     ] = None,
     bus: Annotated[
         str | None,
-        typer.Option("--bus", envvar="SMD_BUS", help="Bus URL; default: in-memory (one process)."),
+        typer.Option("--bus", envvar="FSM_BUS", help="Bus URL; default: in-memory (one process)."),
     ] = None,
     ui: Annotated[bool, typer.Option("--ui", help="Serve the web UI.")] = False,
     ui_port: Annotated[
@@ -125,7 +125,7 @@ async def _run(
         from .exporters import PrometheusExporter
 
         exporter = await PrometheusExporter(port=prometheus).attach(runtime)
-        print(f"statemachine-dist: metrics on :{exporter.port}/metrics", file=sys.stderr)
+        print(f"fsm: metrics on :{exporter.port}/metrics", file=sys.stderr)
     ui_servers = None
     if ui:
         from .ui.app import serve_ui
@@ -133,13 +133,13 @@ async def _run(
         ui_servers = await serve_ui(runtime, ui_host, ui_port, local_port, panels)
         host, port = ui_servers.overview_address
         print(
-            f"statemachine-dist: UI on http://{host}:{port}/ "
+            f"fsm: UI on http://{host}:{port}/ "
             f"(local view: http://127.0.0.1:{ui_servers.local_address[1]}/local)",
             file=sys.stderr,
             flush=True,
         )
     print(
-        f"statemachine-dist: hosting {', '.join(runtime.hosts)} on {url}",
+        f"fsm: hosting {', '.join(runtime.hosts)} on {url}",
         file=sys.stderr,
         flush=True,
     )
@@ -157,7 +157,7 @@ async def _run(
 
 UserOpt = Annotated[
     str | None,
-    typer.Option("--as", envvar="SMD_USER", help="Act as this user (default user@host)."),
+    typer.Option("--as", envvar="FSM_USER", help="Act as this user (default user@host)."),
 ]
 TimeoutOpt = Annotated[float, typer.Option("--timeout", help="Command timeout in seconds.")]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output.")]

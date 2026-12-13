@@ -28,7 +28,7 @@ from .transport.memory import MemoryBus, MemoryTransport
 
 __all__ = ["Tree", "default_user"]
 
-log = logging.getLogger("statemachine_dist.tree")
+log = logging.getLogger("fsm.tree")
 
 
 def default_user() -> str:

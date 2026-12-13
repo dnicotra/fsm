@@ -6,8 +6,8 @@ import asyncio
 
 import pytest
 
-from statemachine_dist.errors import NoResponders, TransportTimeout
-from statemachine_dist.transport.base import KeyExists, subject_matches
+from fsm.errors import NoResponders, TransportTimeout
+from fsm.transport.base import KeyExists, subject_matches
 
 from .conftest import TransportFactory
 
@@ -27,7 +27,7 @@ def test_subject_matching() -> None:
     assert not subject_matches("a.*", "a.x.c")
     assert subject_matches("a.>", "a.x.c")
     assert not subject_matches("a.>", "a")
-    assert subject_matches("smd.*._hb", "smd.PSU._hb")
+    assert subject_matches("fsm.*._hb", "fsm.PSU._hb")
 
 
 async def test_publish_subscribe_exact_and_wildcards(transport_factory: TransportFactory) -> None:

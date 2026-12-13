@@ -3,12 +3,12 @@ wrapped by its own state machine, coordinated by a ``Measurement`` machine.
 
 Run it all in one process::
 
-    statemachine-dist run examples/lab/lab.py --ui
+    fsm run examples/lab/lab.py --ui
 
 or split across PCs (any split works; user code is identical)::
 
-    statemachine-dist run lab.py --domain PSU --domain TEMP --bus nats://pc-a:4222 --ui
-    statemachine-dist run lab.py --domain DAQ --domain HV --domain LAB --bus nats://pc-a:4222
+    fsm run lab.py --domain PSU --domain TEMP --bus nats://pc-a:4222 --ui
+    fsm run lab.py --domain DAQ --domain HV --domain LAB --bus nats://pc-a:4222
 
 Every instrument here is simulated (``sim://...`` resources). The ``sim_*`` Settings are
 simulation knobs, there so the tests and the UI can provoke faults from anywhere.
@@ -21,7 +21,7 @@ from typing import Any
 from lab_devices import open_instrument
 from statemachine import State
 
-from statemachine_dist import (
+from fsm import (
     Child,
     Children,
     DistributedStateMachine,
@@ -31,7 +31,7 @@ from statemachine_dist import (
     instance,
     predicate,
 )
-from statemachine_dist.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
+from fsm.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
 
 POLL = 0.2  # seconds; a real lab would poll every second or so
 
@@ -286,4 +286,4 @@ class Measurement(DistributedStateMachine, domain="LAB"):
 HV_CHANNELS = [instance(HVChannel, name=f"ch{i:02d}", channel=i) for i in range(4)]
 
 MACHINES = [Measurement, PowerSupply, Chiller, Digitizer, *HV_CHANNELS]
-"""What ``statemachine-dist run lab.py`` hosts (filtered by ``--domain``)."""
+"""What ``fsm run lab.py`` hosts (filtered by ``--domain``)."""

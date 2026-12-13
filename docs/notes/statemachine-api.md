@@ -1,7 +1,7 @@
 # python-statemachine API notes
 
 Investigated against **python-statemachine 3.2.2** (the current release; the spec was
-written against 2.x, see `decisions.md` D1). These notes record what `statemachine_dist`
+written against 2.x, see `decisions.md` D1). These notes record what `fsm`
 relies on and how each piece is integrated.
 
 ## Classes and the metaclass
@@ -16,7 +16,7 @@ relies on and how each piece is integrated.
   It does **not** accept class keywords, so a subclass metaclass must strip them
   (`domain=`, `name=`) before calling it; `__init_subclass__` receives them.
 - After class creation `cls.name` is the class name and `cls.id` its lower-case form,
-  so a machine's distributed name cannot live in `cls.name`: we use `cls.smd_name`.
+  so a machine's distributed name cannot live in `cls.name`: we use `cls.fsm_name`.
 - `cls.states`, `cls.states_map`, `cls.initial_state`, `cls.final_states` and
   `cls.events`/`instance.events` are public.
 
@@ -35,7 +35,7 @@ relies on and how each piece is integrated.
 ### How `.when()` is integrated
 
 There is no extension point that adds a method to the objects returned by `State.to`.
-`statemachine_dist._compat` therefore:
+`fsm._compat` therefore:
 
 1. defines `DistState(State)` whose `to`/`from_` return `WhenTransitionList`, a
    `TransitionList` subclass with `.when(predicate)` and an `__or__` that keeps the

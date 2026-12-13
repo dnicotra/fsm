@@ -15,9 +15,9 @@ import httpx
 import pytest
 import websockets
 
-from statemachine_dist import DomainRuntime
-from statemachine_dist.transport.memory import MemoryBus
-from statemachine_dist.ui.app import UIServers, serve_ui
+from fsm import DomainRuntime
+from fsm.transport.memory import MemoryBus
+from fsm.ui.app import UIServers, serve_ui
 
 from .conftest import LAB_DIR, _free_port
 
@@ -254,7 +254,7 @@ async def launch_browser(p: Any) -> Any:
     try:
         return await p.chromium.launch()
     except Exception:
-        exe = os.environ.get("SMD_CHROMIUM", "/opt/pw-browsers/chromium")
+        exe = os.environ.get("FSM_CHROMIUM", "/opt/pw-browsers/chromium")
         if not Path(exe).exists():
             pytest.skip("no Chromium for Playwright")
         return await p.chromium.launch(executable_path=exe)

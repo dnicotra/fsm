@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from statemachine_dist import Tree
-from statemachine_dist.transport.base import Transport
-from statemachine_dist.transport.memory import MemoryBus
+from fsm import Tree
+from fsm.transport.base import Transport
+from fsm.transport.memory import MemoryBus
 
-pytest_plugins = ["statemachine_dist.testing"]
+pytest_plugins = ["fsm.testing"]
 
 ROOT = Path(__file__).resolve().parent.parent
 LAB_DIR = ROOT / "examples" / "lab"
@@ -44,7 +44,7 @@ class NatsServer:
     def __init__(self, binary: str) -> None:
         self.binary = binary
         self.port = _free_port()
-        self.store = tempfile.mkdtemp(prefix="smd-nats-")
+        self.store = tempfile.mkdtemp(prefix="fsm-nats-")
         self.proc: subprocess.Popen[bytes] | None = None
 
     @property
@@ -109,9 +109,9 @@ async def transport_factory(request: pytest.FixtureRequest) -> AsyncIterator[Tra
             return t
     else:
         server: NatsServer = request.getfixturevalue("nats_server")
-        from statemachine_dist.transport.nats import NatsTransport
+        from fsm.transport.nats import NatsTransport
 
-        bucket = f"smd_test_{len(request.node.name) % 997}_{int(time.time() * 1000) % 10**8}"
+        bucket = f"fsm_test_{len(request.node.name) % 997}_{int(time.time() * 1000) % 10**8}"
 
         async def make() -> Transport:
             t = NatsTransport(server.url, bucket=bucket)
@@ -179,7 +179,7 @@ class NatsLab(LabEnv):
         cmd = [
             sys.executable,
             "-m",
-            "statemachine_dist.cli",
+            "fsm.cli",
             "run",
             str(LAB_FILE),
             "--bus",
