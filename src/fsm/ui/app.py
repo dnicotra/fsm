@@ -35,7 +35,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from ..errors import DistError
+from ..messages import ParamValue
 from ..proxies import DEAD, UNKNOWN, Directory, MachineHandle, RemoteMachine
+from ..runtime import short_repr
 from .diagram import render_svg
 from .panels import load_html_panels
 
@@ -55,6 +57,18 @@ OVERVIEW_CONTROLS = {"exclude", "include", "manual"}
 LOCAL_CONTROLS = OVERVIEW_CONTROLS | {"force_state", "set_poll", "reconnect"}
 
 _PANEL_FOR = re.compile(r"<sm-panel\b[^>]*\bfor=\"([^\"]+)\"", re.IGNORECASE)
+
+
+UI_MAX_VALUE = 64 * 1024
+"""Encoded values larger than this reach browsers as a placeholder, not as data."""
+
+
+def _param_json(p: ParamValue) -> dict[str, Any]:
+    if p.size > UI_MAX_VALUE:
+        v: Any = {"__large__": p.size}  # not decoded here, not sent to the browser
+    else:
+        v = _json(p.value)
+    return {"v": v, "q": "stale" if p.omitted else p.quality, "ts": p.ts, "e": p.error}
 
 
 def _json(value: Any) -> Any:
@@ -183,10 +197,7 @@ class UIBridge:
             "excluded": list(remote.excluded),
             "manual": remote.manual,
             "allowed": list(remote.allowed_events),
-            "params": {
-                n: {"v": _json(p.value), "q": p.quality, "ts": p.ts, "e": p.error}
-                for n, p in remote.params.items()
-            },
+            "params": {n: _param_json(p) for n, p in remote.params.items()},
             "meta": remote.meta.model_dump(mode="json") if (with_meta and remote.meta) else None,
             "hosted": remote.name in self.hosted(),
         }
@@ -214,10 +225,7 @@ class UIBridge:
             msg = {
                 "t": "params",
                 "name": remote.name,
-                "params": {
-                    n: {"v": _json(p.value), "q": p.quality, "ts": p.ts, "e": p.error}
-                    for n, p in remote.params.items()
-                },
+                "params": {n: _param_json(p) for n, p in remote.params.items()},
             }
         else:  # dead, unknown, resync
             msg = self.machine_msg(remote, with_meta=kind == "resync")
@@ -482,7 +490,11 @@ def create_app(bridge: UIBridge, *, local: bool) -> FastAPI:
                 params.append(
                     {
                         "name": pname,
-                        "value": st.value,
+                        "value": "<too large for the bus>"
+                        if st.too_large
+                        else f"<{len(st.packed or b'') / 1e6:.2f} MB, kept encoded>"
+                        if st.packed_only
+                        else short_repr(st.value),
                         "quality": st.quality,
                         "error": st.error,
                         "every": st.every,

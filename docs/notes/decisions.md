@@ -117,3 +117,20 @@ distribution, the import package (`import fsm`), the command (`fsm run ...`), th
 (`fsm.*`), the environment variables (`FSM_BUS`, `FSM_USER`, ...) and the internal prefixes
 (`fsm.<domain>...` subjects, the `fsm_owners` KV bucket) all use it. The `<sm-*>` HTML
 elements keep the spec's names.
+
+## D16 — large parameter values
+
+A value must fit in one bus message (NATS `max_payload`, 1 MiB by default); the in-memory bus
+enforces the same limit so that local runs fail like distributed ones. Owner side, a value
+too large is published as quality `error` (once) instead of being dropped by the transport;
+snapshots are fitted under the limit and omit the largest values, which proxies then fetch
+one by one — a machine's *state* can always be synchronised, and size is never mistaken for
+death. Command replies too large drop their `result`.
+
+Moving O(size) work to a thread is not enough in CPython: `pydantic` validation, `msgpack`
+encoding, list comparison, freeing a big list and full GC passes all hold the GIL. Above
+64 KB the runtime therefore validates and encodes `list[...]` values in chunks (the
+interpreter switches threads between chunks), compares encoded bytes, and keeps only the
+encoded form (bytes are not tracked by the GC and free instantly). Measured worst event-loop
+stall while polling a 1000 × 1000 matrix: 152 ms → 30 ms (reader returning lists),
+235 ms → 15 ms (reader returning a numpy array).

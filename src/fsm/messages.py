@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import time
 import uuid
+from functools import cached_property
 from typing import Any, Literal, TypeVar
 
 import msgpack
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 Quality = Literal["ok", "stale", "error"]
 
@@ -82,12 +83,73 @@ class StateMsg(BaseModel):
     sender: str | None = None
 
 
+CHUNK_ITEMS = 4096
+"""Roughly how many scalars are processed per step when a large value is chunked."""
+
+
+def chunk_len(value: Any) -> int:
+    """How many top-level items of a sequence to process per step."""
+    if len(value) == 0:
+        return CHUNK_ITEMS
+    first = value[0]
+    inner = len(first) if hasattr(first, "__len__") else 1  # works for numpy rows too
+    return max(1, CHUNK_ITEMS // max(inner, 1))
+
+
+def array_header(n: int) -> bytes:
+    """msgpack header of an array of ``n`` items."""
+    header: bytes = msgpack.Packer().pack_array_header(n)
+    return header
+
+
+def pack_value(value: Any) -> bytes:
+    """msgpack encoding of a parameter value (done once, possibly in a worker thread).
+
+    Large lists are encoded in chunks: the result is identical to one ``packb`` call, but
+    the interpreter can switch threads between chunks, so encoding in a worker thread does
+    not hold the GIL (and stall the event loop) for the whole value.
+    """
+    if isinstance(value, list | tuple) and len(value) > CHUNK_ITEMS // 16:
+        step = chunk_len(value)
+        if step < len(value):
+            parts = [msgpack.Packer().pack_array_header(len(value))]
+            for i in range(0, len(value), step):
+                piece = list(value[i : i + step])
+                header = len(msgpack.Packer().pack_array_header(len(piece)))
+                parts.append(msgpack.packb(piece, use_bin_type=True)[header:])
+            return b"".join(parts)
+    data: bytes = msgpack.packb(value, use_bin_type=True)
+    return data
+
+
+LARGE_VALUE = 64 * 1024
+"""Encoded size above which the runtime keeps a parameter's value encoded only."""
+
+
+def dispose_value(value: Any) -> None:
+    """Empty a large list we own in small steps, so freeing it (in a worker thread) never
+    holds the GIL for long."""
+    if isinstance(value, list) and len(value) > 256:
+        step = chunk_len(value)
+        while value:
+            del value[-step:]
+
+
+def unpack_value(packed: bytes | None) -> Any:
+    """Inverse of :func:`pack_value` (``None`` stays ``None``)."""
+    return None if packed is None else msgpack.unpackb(packed, raw=False)
+
+
 class ParamMsg(BaseModel):
-    """Published when a parameter's value or quality changes."""
+    """Published when a parameter's value or quality changes.
+
+    The value travels pre-encoded in ``packed`` (see :func:`pack_value`), so a large value
+    is encoded once, off the event loop, and copied as bytes afterwards.
+    """
 
     machine: str
     param: str
-    value: Any = None
+    packed: bytes | None = None
     seq: int
     ts: float = Field(default_factory=now)
     quality: Quality = "ok"
@@ -96,12 +158,39 @@ class ParamMsg(BaseModel):
 
 
 class ParamValue(BaseModel):
-    """A parameter's current value inside a snapshot."""
+    """A parameter's current value (in snapshots and in proxies).
 
-    value: Any = None
+    ``packed`` is the encoded value; :attr:`value` decodes it on first access, so a proxy
+    that never reads a large value never pays for decoding it. ``omitted`` marks a value
+    left out of a snapshot to keep it under the size limit (fetched separately).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    packed: bytes | None = None
     quality: Quality = "ok"
     ts: float = 0.0
     error: str | None = None
+    omitted: bool = False
+
+    def without_value(self, omitted: bool = False) -> ParamValue:
+        """A copy without the value (``omitted`` marks it as left out of a snapshot)."""
+        return ParamValue(quality=self.quality, ts=self.ts, error=self.error, omitted=omitted)
+
+    @classmethod
+    def of(cls, value: Any, **kwargs: Any) -> ParamValue:
+        """Build from a plain value."""
+        return cls(packed=None if value is None else pack_value(value), **kwargs)
+
+    @cached_property
+    def value(self) -> Any:
+        """The decoded value (``None`` if unknown or omitted)."""
+        return unpack_value(self.packed)
+
+    @property
+    def size(self) -> int:
+        """Encoded size in bytes."""
+        return 0 if self.packed is None else len(self.packed)
 
 
 CommandKind = Literal["event", "set", "control"]
@@ -142,6 +231,22 @@ class SnapshotRequest(BaseModel):
 
     machine: str
     with_meta: bool = True
+
+
+class ParamRequest(BaseModel):
+    """Ask a machine for one parameter (one that a snapshot had to omit)."""
+
+    machine: str
+    param: str
+
+
+class ParamReply(BaseModel):
+    """One parameter's current value, with the machine's sequence number at that time."""
+
+    param: str
+    value: ParamValue
+    seq: int
+    epoch: str = ""
 
 
 class SnapshotReply(BaseModel):

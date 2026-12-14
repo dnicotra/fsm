@@ -4,6 +4,13 @@
 
 - Renamed the project from `statemachine-dist` to `fsm` (package, import name, command,
   environment variables, internal prefixes).
+- Large parameter values (decision D16): transports expose `max_payload` and raise
+  `PayloadTooLarge` (the in-memory bus now enforces NATS's 1 MiB default); a value too large
+  becomes quality `error` instead of being silently dropped; snapshots are fitted under the
+  limit and omitted values fetched separately, fixing machines with large parameters
+  showing DEAD forever over NATS; large values are validated, encoded and compared in the
+  worker thread in chunks and kept encoded; setting a parameter from a sync callback (worker
+  thread) is now thread-safe; the UI and CLI abbreviate large values.
 
 ### Phase 0 — groundwork
 - Project replaced: the repository now hosts `fsm` (the earlier `fsm-server`

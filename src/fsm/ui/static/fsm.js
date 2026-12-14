@@ -22,6 +22,13 @@
 
   function fmt(value, format) {
     if (value === null || value === undefined) return "—";
+    if (typeof value === "object" && value.__large__ !== undefined) {
+      return `large value (${(value.__large__ / 1e6).toFixed(2)} MB, not shown)`;
+    }
+    if (typeof value === "object") {
+      const text = JSON.stringify(value);
+      return text.length > 120 ? text.slice(0, 117) + "..." : text;
+    }
     if (format && typeof value === "number") {
       const m = /%(\d*)\.?(\d*)([dfegs])/.exec(format);
       if (m) {

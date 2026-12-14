@@ -24,7 +24,13 @@ import nats.js.errors as jerr
 from nats.aio.client import Client
 from nats.aio.msg import Msg
 
-from ..errors import NoResponders, TransportClosed, TransportError, TransportTimeout
+from ..errors import (
+    NoResponders,
+    PayloadTooLarge,
+    TransportClosed,
+    TransportError,
+    TransportTimeout,
+)
 from .base import (
     DEFAULT_BUCKET,
     ConnectionListener,
@@ -220,6 +226,15 @@ class NatsTransport(Transport):
     def add_connection_listener(self, listener: ConnectionListener) -> None:
         self._listeners.append(listener)
 
+    @property
+    def max_payload(self) -> int:
+        """The server's ``max_payload`` (announced at connection)."""
+        return int(self.nc.max_payload)
+
+    def _check_size(self, data: bytes, what: str = "message") -> None:
+        if len(data) > self.max_payload:
+            raise PayloadTooLarge(len(data), self.max_payload, what)
+
     def _spawn(self, coro: Any) -> None:
         task = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(task)
@@ -250,6 +265,7 @@ class NatsTransport(Transport):
     # -- pub/sub ----------------------------------------------------------------------
 
     async def publish(self, subject: str, data: bytes) -> None:
+        self._check_size(data)
         try:
             await self.nc.publish(subject, data)
         except _CLOSED as err:
@@ -273,6 +289,7 @@ class NatsTransport(Transport):
     # -- request/reply ----------------------------------------------------------------
 
     async def request(self, subject: str, data: bytes, timeout: float) -> bytes:
+        self._check_size(data, "request")
         try:
             msg = await self.nc.request(subject, data, timeout=timeout)
         except nerr.NoRespondersError as err:
@@ -291,6 +308,14 @@ class NatsTransport(Transport):
                 reply = await handler(msg.subject, msg.data)
             except Exception:
                 log.exception("request handler failed on %s", msg.subject)
+                return
+            if len(reply) > self.max_payload:
+                log.error(
+                    "reply on %s too large (%d > %d bytes): not sent",
+                    msg.subject,
+                    len(reply),
+                    self.max_payload,
+                )
                 return
             with contextlib.suppress(nerr.Error):
                 await msg.respond(reply)
@@ -334,6 +359,7 @@ class NatsTransport(Transport):
         return value, exp, entry.revision
 
     async def kv_put(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        self._check_size(value, "KV value")
         kv = await self._kv()
         try:
             rev: int = await kv.put(key, _pack(value, ttl))
@@ -342,6 +368,7 @@ class NatsTransport(Transport):
         return rev
 
     async def kv_create(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        self._check_size(value, "KV value")
         kv = await self._kv()
         try:
             rev: int = await kv.create(key, _pack(value, ttl))
@@ -366,6 +393,7 @@ class NatsTransport(Transport):
         ttl: float | None = None,
         _allow_expired: bool = False,
     ) -> int:
+        self._check_size(value, "KV value")
         kv = await self._kv()
         if not _allow_expired:
             current = await self._raw_get(key)

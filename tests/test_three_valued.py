@@ -39,7 +39,7 @@ def fake_remote(state: str, level: float | None, quality: str) -> Any:
         state=state,
         alive=state != "DEAD",
         synced=state not in ("DEAD", UNKNOWN),
-        params={"level": ParamValue(value=level, quality=quality)},
+        params={"level": ParamValue.of(level, quality=quality)},
         meta=None,
     )
 

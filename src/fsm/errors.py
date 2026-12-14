@@ -16,6 +16,7 @@ __all__ = [
     "MachineDead",
     "NoResponders",
     "NotOwner",
+    "PayloadTooLarge",
     "RemoteError",
     "RuleLoopError",
     "SettingRejected",
@@ -45,6 +46,21 @@ class NoResponders(TransportError):
 
 class TransportClosed(TransportError):
     """The transport is closed or disconnected."""
+
+
+class PayloadTooLarge(TransportError, ValueError):
+    """A message is larger than the bus accepts (``max_payload``; 1 MiB by default).
+
+    Bulk data does not belong on the bus: send it out of band and publish a reference.
+    """
+
+    def __init__(self, size: int, limit: int, what: str = "message") -> None:
+        super().__init__(
+            f"{what} too large ({size / 2**20:.2f} MiB > {limit / 2**20:.2f} MiB): "
+            "send bulk data out of band"
+        )
+        self.size = size
+        self.limit = limit
 
 
 class CommandTimeout(DistError):

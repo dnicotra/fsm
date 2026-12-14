@@ -41,6 +41,12 @@ class ParamState:
     polls: int = 0
     errors: int = 0
     history: list[str] = field(default_factory=list)
+    packed: bytes | None = None
+    """Encoded form of ``value`` as last published (``None``: not encoded yet)."""
+    too_large: bool = False
+    """The value cannot be published (bigger than the bus's ``max_payload``)."""
+    packed_only: bool = False
+    """A large value kept encoded only (``value`` is ``None``; decoded on access)."""
 
 
 def _type_name(tp: Any) -> str:
@@ -101,6 +107,7 @@ class Param(ParamPredicates, Generic[T]):
         self.name = ""
         self.label = ""
         self._adapter: TypeAdapter[Any] = TypeAdapter(type_)
+        self._chunk_adapter: TypeAdapter[Any] | None = None
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
@@ -109,10 +116,12 @@ class Param(ParamPredicates, Generic[T]):
     def __get__(self, instance: Any, owner: type | None = None) -> Any:
         if instance is None:
             return self
-        value = param_state(instance, self.name).value
-        if isinstance(value, enum.Enum):
-            return value
-        return value
+        st = param_state(instance, self.name)
+        if st.packed_only:
+            from .messages import unpack_value
+
+            return unpack_value(st.packed)  # large values are decoded on each access
+        return st.value
 
     def __set__(self, instance: Any, value: Any) -> None:
         from .machine import publish_param
@@ -128,9 +137,16 @@ class Param(ParamPredicates, Generic[T]):
     # -- validation -----------------------------------------------------------------------
 
     def coerce(self, value: Any) -> Any:
-        """Validate/convert ``value`` to the declared type (raises ``SettingRejected``)."""
+        """Validate/convert ``value`` to the declared type (raises ``SettingRejected``).
+
+        Large values of a ``list[...]`` type are validated in chunks, so that validating in
+        a worker thread lets the event loop run in between.
+        """
         if value is None:
             return None
+        chunked = self._coerce_chunked(value)
+        if chunked is not None:
+            return chunked
         try:
             result = self._adapter.validate_python(value)
         except ValidationError as err:
@@ -141,10 +157,80 @@ class Param(ParamPredicates, Generic[T]):
             return result.value
         return result
 
+    def coerce_pack(self, value: Any) -> bytes | None:
+        """Validate and encode a large ``list[...]`` value chunk by chunk, without ever
+        building the validated value (``None`` if the value does not qualify).
+
+        Only one chunk exists at a time, so neither the event loop (freeing) nor the
+        garbage collector (scanning) ever meets a large structure created here.
+        """
+        from .messages import CHUNK_ITEMS, array_header, chunk_len, pack_value
+
+        if get_origin(self.type) is not list or len(get_args(self.type)) != 1:
+            return None
+        if isinstance(value, str | bytes | dict):
+            return None
+        try:
+            n = len(value)
+        except TypeError:
+            return None
+        if n <= CHUNK_ITEMS // 16:
+            return None
+        step = chunk_len(value)
+        adapter = self._chunk_adapter
+        if adapter is None:
+            adapter = self._chunk_adapter = TypeAdapter(list[get_args(self.type)[0]])  # type: ignore[arg-type,misc]
+        parts = [array_header(n)]
+        try:
+            for i in range(0, n, step):
+                piece = adapter.validate_python(value[i : i + step])
+                parts.append(pack_value(piece)[len(array_header(len(piece))) :])
+                del piece
+        except ValidationError as err:
+            raise SettingRejected(
+                f"{self.name}: value is not a valid {_type_name(self.type)}"
+            ) from err
+        return b"".join(parts)
+
+    def _coerce_chunked(self, value: Any) -> list[Any] | None:
+        from .messages import CHUNK_ITEMS, chunk_len
+
+        if get_origin(self.type) is not list or len(get_args(self.type)) != 1:
+            return None
+        try:
+            n = len(value)
+        except TypeError:
+            return None
+        if n <= CHUNK_ITEMS // 16 or isinstance(value, str | bytes | dict):
+            return None
+        step = chunk_len(value)
+        if step >= n:
+            return None
+        adapter = self._chunk_adapter
+        if adapter is None:
+            adapter = self._chunk_adapter = TypeAdapter(list[get_args(self.type)[0]])  # type: ignore[arg-type,misc]
+        out: list[Any] = []
+        try:
+            for i in range(0, n, step):
+                out.extend(adapter.validate_python(value[i : i + step]))
+        except ValidationError as err:
+            raise SettingRejected(
+                f"{self.name}: value is not a valid {_type_name(self.type)}"
+            ) from err
+        return out
+
     def changed(self, old: Any, new: Any) -> bool:
         """Whether ``new`` differs enough from ``old`` to publish (``deadband``)."""
         if old is None or new is None:
             return old is not new
+        if isinstance(old, list) and isinstance(new, list) and len(new) > 256:
+            # compared in chunks (see coerce)
+            from .messages import chunk_len
+
+            if len(old) != len(new):
+                return True
+            step = chunk_len(new)
+            return any(old[i : i + step] != new[i : i + step] for i in range(0, len(new), step))
         if self.deadband is not None:
             try:
                 return bool(abs(new - old) > self.deadband)
