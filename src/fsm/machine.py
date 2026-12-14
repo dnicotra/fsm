@@ -208,22 +208,62 @@ def binding(machine: Any) -> MachineBinding:
     return b
 
 
-def publish_param(machine: Any, name: str, value: Any, quality: str, error: str | None) -> bool:
+def publish_param(
+    machine: Any,
+    name: str,
+    value: Any,
+    quality: str,
+    error: str | None,
+    *,
+    packed: bytes | None = None,
+    changed: bool | None = None,
+    large: bool = False,
+) -> bool:
     """Record a new parameter value/quality; publish it if hosted. Returns whether it
-    changed."""
+    changed.
+
+    ``packed`` (the value already encoded) and ``changed`` (already compared) let the
+    runtime do that work for large values in the machine's worker thread; with ``large``
+    the value is kept encoded only (``value`` is ignored). Safe to call from any thread:
+    off the runtime's event loop the update is handed over to it.
+    """
+    host = binding(machine).host
+    if host is not None and not host.on_loop():
+        host.call_soon_threadsafe(
+            lambda: publish_param(
+                machine,
+                name,
+                value,
+                quality,
+                error,
+                packed=packed,
+                changed=changed,
+                large=large,
+            )
+        )
+        return True
     param: Param[Any] = type(machine).fsm_params[name]
     st = param_state(machine, name)
-    changed = st.quality != quality or param.changed(st.value, value) or st.error != error
+    if changed is None:
+        changed = (
+            st.too_large
+            or st.quality != quality
+            or st.error != error
+            or param.changed(st.value, value)
+        )
     if not changed:
         return False
     import time
 
-    if quality == "ok" or value is not None:
+    if large:
+        st.value, st.packed, st.packed_only = None, packed, True
+    elif (quality == "ok" or value is not None) and value is not st.value:
         st.value = value
+        st.packed = packed  # None: encoded when published
+        st.packed_only = False
     st.quality = quality  # type: ignore[assignment]
     st.error = error
     st.ts = time.time()
-    host = binding(machine).host
     if host is not None:
         host.param_changed(name)
     return True

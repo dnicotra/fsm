@@ -15,8 +15,9 @@ import logging
 import time
 from dataclasses import dataclass, field
 
-from ..errors import NoResponders, TransportClosed, TransportTimeout
+from ..errors import NoResponders, PayloadTooLarge, TransportClosed, TransportTimeout
 from .base import (
+    DEFAULT_MAX_PAYLOAD,
     ConnectionListener,
     Handler,
     KeyExists,
@@ -108,6 +109,8 @@ class _Watch(Subscription):
 class MemoryBus:
     """Shared in-process broker (the equivalent of one NATS server)."""
 
+    max_payload: int = DEFAULT_MAX_PAYLOAD
+    """Largest message accepted, like a NATS server's ``max_payload``."""
     clients: set[MemoryTransport] = field(default_factory=set)
     kv: dict[str, _KVItem] = field(default_factory=dict)
     _rev: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
@@ -204,6 +207,14 @@ class MemoryTransport(Transport):
     def add_connection_listener(self, listener: ConnectionListener) -> None:
         self._listeners.append(listener)
 
+    @property
+    def max_payload(self) -> int:
+        return self.bus.max_payload
+
+    def _check_size(self, data: bytes, what: str = "message") -> None:
+        if len(data) > self.bus.max_payload:
+            raise PayloadTooLarge(len(data), self.bus.max_payload, what)
+
     async def set_connected(self, connected: bool) -> None:
         """Simulate a network drop (``False``) or its recovery (``True``).
 
@@ -234,6 +245,7 @@ class MemoryTransport(Transport):
     # -- pub/sub ----------------------------------------------------------------------
 
     async def publish(self, subject: str, data: bytes) -> None:
+        self._check_size(data)
         if not self._connected:
             return  # dropped, like a publish during a network outage
         for client in list(self.bus.clients):
@@ -253,6 +265,7 @@ class MemoryTransport(Transport):
 
     async def request(self, subject: str, data: bytes, timeout: float) -> bytes:
         self._check()
+        self._check_size(data, "request")
         server = None
         for client in self.bus.clients:
             if not client._connected:
@@ -284,6 +297,16 @@ class MemoryTransport(Transport):
             reply = await asyncio.wait_for(asyncio.shield(task), timeout)
         except TimeoutError as err:
             raise TransportTimeout(subject) from err
+        if len(reply) > self.bus.max_payload:
+            # NATS refuses to send it: the responder logs, the requester times out
+            log.error(
+                "reply on %s too large (%d > %d bytes): not sent",
+                subject,
+                len(reply),
+                self.bus.max_payload,
+            )
+            await asyncio.sleep(timeout)
+            raise TransportTimeout(subject)
         if not server.owner._connected or not self._connected:
             raise TransportTimeout(subject)
         return reply
@@ -298,10 +321,12 @@ class MemoryTransport(Transport):
 
     async def kv_put(self, key: str, value: bytes, ttl: float | None = None) -> int:
         self._check()
+        self._check_size(value, "KV value")
         return self.bus._store(key, value, ttl)
 
     async def kv_create(self, key: str, value: bytes, ttl: float | None = None) -> int:
         self._check()
+        self._check_size(value, "KV value")
         if self.bus._live(key) is not None:
             raise KeyExists(key)
         return self.bus._store(key, value, ttl)
@@ -310,6 +335,7 @@ class MemoryTransport(Transport):
         self, key: str, value: bytes, revision: int, ttl: float | None = None
     ) -> int:
         self._check()
+        self._check_size(value, "KV value")
         item = self.bus._live(key)
         if item is None or item.revision != revision:
             raise KeyExists(key)

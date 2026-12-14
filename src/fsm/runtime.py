@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import functools
 import inspect
 import logging
 import socket
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from .errors import (
     CommandRejected,
     NotOwner,
+    PayloadTooLarge,
     RuleLoopError,
     SettingRejected,
     TransitionNotAllowed,
@@ -41,18 +43,24 @@ from .machine import (
     publish_param,
 )
 from .messages import (
+    LARGE_VALUE,
     CommandMsg,
     CommandReply,
     Heartbeat,
     MachineMeta,
     ParamMsg,
+    ParamReply,
+    ParamRequest,
     ParamValue,
     SnapshotReply,
     SnapshotRequest,
     StateMsg,
     decode,
+    dispose_value,
     encode,
     new_id,
+    pack_value,
+    unpack_value,
 )
 from .params import Setting, param_state
 from .proxies import Directory, RemoteMachine, rpc_subject, split_name, subject_base
@@ -146,11 +154,13 @@ class MachineHost:
         self._last_published: tuple[Any, ...] | None = None
         self._meta: MachineMeta | None = None
         self.started = False
+        self.loop: asyncio.AbstractEventLoop | None = None
 
     # -- construction -----------------------------------------------------------------
 
     async def construct(self) -> None:
         """Instantiate the machine (inside the hosting context) and enter its initial state."""
+        self.loop = asyncio.get_running_loop()
         token = hosting(self, self.name)
         try:
             machine = self.cls(**self.spec.kwargs)
@@ -172,6 +182,7 @@ class MachineHost:
         t = self.runtime.transport
         self._subs.append(await t.serve(rpc_subject(self.name, "cmd"), self._on_command))
         self._subs.append(await t.serve(rpc_subject(self.name, "snapshot"), self._on_snapshot))
+        self._subs.append(await t.serve(rpc_subject(self.name, "param"), self._on_param))
         loop = asyncio.get_running_loop()
         self._tasks.append(loop.create_task(self._worker(), name=f"fsm-worker-{self.name}"))
         self._tasks.append(loop.create_task(self._drain_outbox(), name=f"fsm-out-{self.name}"))
@@ -218,6 +229,25 @@ class MachineHost:
         """Log to ``fsm.runtime`` and to the local expert log."""
         self.local_log.append(LogRecord(time.time(), level, message))
         getattr(log, level if level != "warn" else "warning")("%s: %s", self.name, message)
+
+    def on_loop(self) -> bool:
+        """Whether the caller runs on this host's event loop (or no loop is known yet)."""
+        if self.loop is None:
+            return True
+        try:
+            return asyncio.get_running_loop() is self.loop
+        except RuntimeError:
+            return False
+
+    def call_soon_threadsafe(self, fn: Callable[[], Any]) -> None:
+        """Run ``fn`` on this host's event loop."""
+        assert self.loop is not None
+        self.loop.call_soon_threadsafe(fn)
+
+    @property
+    def max_payload(self) -> int:
+        """Largest message the bus accepts."""
+        return self.runtime.transport.max_payload
 
     async def run_blocking(self, call: Callable[[], R]) -> R:
         """Run ``call()`` in this machine's worker thread."""
@@ -314,23 +344,57 @@ class MachineHost:
         self.runtime._state_changed(self, msg)
 
     def param_changed(self, name: str) -> None:
-        """Called by :func:`publish_param` whenever a parameter changed."""
+        """Called by :func:`publish_param` whenever a parameter changed.
+
+        A value too large for the bus is not published: the parameter is published with
+        quality ``error`` and the reason instead (once, not on every poll), and keeps its
+        value locally.
+        """
         assert self.machine is not None
         st = param_state(self.machine, name)
-        self.seq += 1
-        msg = ParamMsg(
+        if st.packed is None and st.value is not None:
+            st.packed = pack_value(st.value)
+        packed = st.packed
+        quality, error = st.quality, st.error
+        limit = self.max_payload
+        next_seq = self.seq + 1
+        data = encode(self._param_msg(name, packed, quality, error, st.ts, next_seq))
+        if len(data) > limit:
+            too_large = PayloadTooLarge(len(data), limit, f"value of {name}")
+            st.quality, st.error = "error", str(too_large)
+            if st.too_large:
+                return  # already reported; nothing new to publish
+            st.too_large = True
+            self.log("warning", f"{name}: {too_large}")
+            data = encode(self._param_msg(name, None, "error", st.error, st.ts, next_seq))
+            quality = "error"
+        elif st.too_large:
+            st.too_large = False
+            self.log("info", f"{name}: value fits on the bus again")
+        self.seq = next_seq
+        self._emit(f"{subject_base(self.name)}.param.{name}", data)
+        self.runtime._param_changed(self, name, st.value, quality, st.ts)
+        self.request_evaluate()
+
+    def _param_msg(
+        self,
+        name: str,
+        packed: bytes | None,
+        quality: str,
+        error: str | None,
+        ts: float,
+        seq: int,
+    ) -> ParamMsg:
+        return ParamMsg(
             machine=self.name,
             param=name,
-            value=st.value,
-            seq=self.seq,
-            ts=st.ts,
-            quality=st.quality,
-            error=st.error,
+            packed=packed,
+            seq=seq,
+            ts=ts,
+            quality=quality,  # type: ignore[arg-type]
+            error=error,
             epoch=self.runtime.epoch,
         )
-        self._emit(f"{subject_base(self.name)}.param.{name}", encode(msg))
-        self.runtime._param_changed(self, name, st.value, st.quality, st.ts)
-        self.request_evaluate()
 
     def force_republish(self) -> None:
         """Publish the current state again even if unchanged (after a reconnection)."""
@@ -344,13 +408,45 @@ class MachineHost:
 
     # -- snapshot -----------------------------------------------------------------------
 
-    def snapshot(self, with_meta: bool = True) -> SnapshotReply:
-        """Full current state."""
+    def param_value(self, name: str) -> ParamValue:
+        """Current value of parameter ``name`` as it is shipped (too-large values left out)."""
         assert self.machine is not None
-        params = {}
-        for name in self.cls.fsm_params:
-            st = param_state(self.machine, name)
-            params[name] = ParamValue(value=st.value, quality=st.quality, ts=st.ts, error=st.error)
+        st = param_state(self.machine, name)
+        if st.too_large:
+            return ParamValue(packed=None, quality="error", ts=st.ts, error=st.error)
+        if st.packed is None and st.value is not None:
+            st.packed = pack_value(st.value)
+        return ParamValue(packed=st.packed, quality=st.quality, ts=st.ts, error=st.error)
+
+    def snapshot(self, with_meta: bool = True) -> SnapshotReply:
+        """Full current state, fitted under the bus's size limit: parameter values that do
+        not fit are marked ``omitted`` (proxies fetch them one by one), so the state of a
+        machine can always be synchronised."""
+        assert self.machine is not None
+        params = {name: self.param_value(name) for name in self.cls.fsm_params}
+        reply = self._snapshot(params, with_meta)
+        limit = self.max_payload
+        if sum(p.size for p in params.values()) + 4096 < limit // 2:
+            return reply  # comfortably small: no need to measure
+        base = {n: p.without_value() for n, p in params.items()}
+        budget = limit - len(encode(self._snapshot(base, with_meta))) - 64
+        if budget < 0 and with_meta:
+            with_meta = False
+            budget = limit - len(encode(self._snapshot(base, False))) - 64
+        fitted: dict[str, ParamValue] = {}
+        for name, pv in sorted(params.items(), key=lambda kv: kv[1].size):
+            cost = pv.size + 16
+            if pv.packed is None or cost <= budget:
+                fitted[name] = pv
+                budget -= cost if pv.packed is not None else 0
+            else:
+                fitted[name] = pv.without_value(omitted=True)
+        omitted = sorted(n for n, p in fitted.items() if p.omitted)
+        if omitted:
+            log.debug("%s: snapshot omits %s (size limit)", self.name, ", ".join(omitted))
+        return self._snapshot({n: fitted[n] for n in params}, with_meta)
+
+    def _snapshot(self, params: dict[str, ParamValue], with_meta: bool) -> SnapshotReply:
         return SnapshotReply(
             machine=self.name,
             state=self.state,
@@ -368,6 +464,14 @@ class MachineHost:
         req = decode(SnapshotRequest, data)
         return encode(self.snapshot(req.with_meta))
 
+    async def _on_param(self, subject: str, data: bytes) -> bytes:
+        req = decode(ParamRequest, data)
+        if req.param not in self.cls.fsm_params:
+            pv = ParamValue(quality="error", error=f"no parameter {req.param!r}")
+        else:
+            pv = self.param_value(req.param)
+        return encode(ParamReply(param=req.param, value=pv, seq=self.seq, epoch=self.runtime.epoch))
+
     # -- commands -----------------------------------------------------------------------
 
     async def _on_command(self, subject: str, data: bytes) -> bytes:
@@ -375,7 +479,11 @@ class MachineHost:
         future: asyncio.Future[CommandReply] = asyncio.get_running_loop().create_future()
         self._queue.put_nowait(_Job("cmd", cmd, future))  # enqueue before any await: FIFO
         reply = await future
-        return encode(reply)
+        data = encode(reply)
+        if len(data) > self.max_payload:
+            self.log("warning", f"reply to {cmd.event!r} too large for the bus; result dropped")
+            data = encode(reply.model_copy(update={"result": None}))
+        return data
 
     async def submit(self, cmd: CommandMsg) -> CommandReply:
         """Run a command through the queue without the transport (local UI, tests)."""
@@ -517,17 +625,34 @@ class MachineHost:
     # -- parameters -----------------------------------------------------------------------
 
     async def set_param(self, name: str, value: Any, sender: str = "") -> Any:
-        """Validate and write Setting ``name`` (owner side)."""
+        """Validate and write Setting ``name`` (owner side). Returns the accepted value
+        (``None`` for a large value, which is not echoed back)."""
         assert self.machine is not None
         param = self.cls.fsm_params.get(name)
         if not isinstance(param, Setting):
             raise SettingRejected(f"{self.name} has no setting {name!r}")
-        coerced = param.validate(value, self.active)
+        active = self.active
+
+        def prepare() -> tuple[Any, bytes]:
+            checked = param.validate(value, active)
+            return checked, pack_value(checked)
+
+        if looks_large(value):  # validate and encode in the worker thread
+            coerced, packed = await self.run_blocking(prepare)
+        else:
+            coerced, packed = prepare()
         writer = getattr(self.machine, f"write_{name}", None)
         if writer is not None:
             await self._call(writer, coerced)
-        self.log("info", f"set {name} = {coerced!r} (from {sender or '?'})")
-        publish_param(self.machine, name, coerced, "ok", None)
+        self.log("info", f"set {name} = {short_repr(coerced)} (from {sender or '?'})")
+        large = len(packed) > LARGE_VALUE
+        publish_param(
+            self.machine, name, coerced, "ok", None, packed=packed, changed=True, large=large
+        )
+        if large:
+            if coerced is not value:
+                await self.run_blocking(functools.partial(dispose_value, coerced))
+            return None
         return coerced
 
     def _start_poll(self, name: str) -> None:
@@ -554,9 +679,49 @@ class MachineHost:
             if every is None:
                 return
             t0 = time.monotonic()
+
+            def prepare(raw: Any) -> tuple[Any, bool, bytes | None, bool]:
+                # Validation, encoding and change detection: O(size) work, done in the
+                # worker thread (chunked, so the event loop keeps running). A large value
+                # is then kept encoded only: no big Python structure for the event loop to
+                # free or for the garbage collector to scan.
+                stale = st.too_large or st.quality != "ok" or st.error is not None
+                streamed = param.coerce_pack(raw) if raw is not None else None
+                if streamed is not None:  # large list: validated and encoded in chunks
+                    if len(streamed) > LARGE_VALUE:
+                        return None, stale or streamed != st.packed, streamed, True
+                    value = unpack_value(streamed)
+                    return value, stale or param.changed(st.value, value), streamed, False
+                value = param.coerce(raw)
+                packed = None if value is None else pack_value(value)
+                if packed is not None and len(packed) > LARGE_VALUE:
+                    changed = stale or packed != st.packed
+                    if value is not raw:
+                        dispose_value(value)
+                    return None, changed, packed, True
+                return value, stale or param.changed(st.value, value), packed, False
+
             try:
-                value = param.coerce(await self._call(reader))
-                publish_param(machine, name, value, "ok", None)
+                if inspect.iscoroutinefunction(reader):
+                    raw = await reader()
+                    if looks_large(raw):
+                        result = await self.run_blocking(functools.partial(prepare, raw))
+                    else:
+                        result = prepare(raw)
+                else:
+                    result = await self.run_blocking(lambda: prepare(reader()))
+                value, changed, packed, large = result
+                if changed:
+                    publish_param(
+                        machine,
+                        name,
+                        value,
+                        "ok",
+                        None,
+                        packed=packed,
+                        changed=True,
+                        large=large,
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception as err:
@@ -630,6 +795,38 @@ class MachineHost:
             await self._call(hook)
             return True
         raise CommandRejected(f"unknown control action {action!r}")
+
+
+LARGE = 65536
+"""Rough size (bytes or elements) above which a value's processing leaves the event loop."""
+
+
+def looks_large(value: Any) -> bool:
+    """Cheap guess whether ``value`` is big enough to validate/encode off the event loop."""
+    if isinstance(value, bytes | bytearray | str):
+        return len(value) > LARGE
+    nbytes = getattr(value, "nbytes", None)  # numpy arrays
+    if isinstance(nbytes, int):
+        return nbytes > LARGE
+    if isinstance(value, list | tuple | dict):
+        n = len(value)
+        if n > LARGE // 16:
+            return True
+        if n:
+            first = next(iter(value.values() if isinstance(value, dict) else value))
+            if isinstance(first, list | tuple | dict | bytes | str):
+                return n * max(len(first), 1) > LARGE // 16
+    return False
+
+
+def short_repr(value: Any, limit: int = 80) -> str:
+    """``repr`` for logs, abbreviated for large values."""
+    if isinstance(value, list | tuple) and len(value) > 8:
+        inner = value[0]
+        shape = f"{len(value)}x{len(inner)}" if isinstance(inner, list | tuple) else str(len(value))
+        return f"<{type(value).__name__} {shape}>"
+    text = repr(value)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def _state_value(machine: DistributedStateMachine, state_id: str) -> Any:

@@ -78,9 +78,13 @@ class Tree:
         user: str | None = None,
         lease_ttl: float = 10.0,
         debug: bool = False,
+        max_payload: int | None = None,
     ) -> Tree:
-        """Host ``machines`` in this process on an in-memory bus, one runtime per domain."""
-        bus = MemoryBus()
+        """Host ``machines`` in this process on an in-memory bus, one runtime per domain.
+
+        ``max_payload`` mirrors the NATS server's message size limit (1 MiB by default).
+        """
+        bus = MemoryBus() if max_payload is None else MemoryBus(max_payload=max_payload)
         by_domain: dict[str, list[MachineSpec]] = {}
         for m in machines:
             spec = as_spec(m)

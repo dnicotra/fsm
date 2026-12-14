@@ -214,6 +214,10 @@ def _client(bus: str, user: str | None, fn: Any) -> Any:
 
 
 def _fmt_value(value: Any, unit: str | None) -> str:
+    from .runtime import short_repr
+
+    if isinstance(value, list | tuple | dict):
+        return short_repr(value)
     if isinstance(value, float):
         text = f"{value:.6g}"
     else:

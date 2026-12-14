@@ -41,6 +41,8 @@ from .messages import (
     Heartbeat,
     MachineMeta,
     ParamMsg,
+    ParamReply,
+    ParamRequest,
     ParamValue,
     SnapshotReply,
     SnapshotRequest,
@@ -188,6 +190,8 @@ class RemoteMachine:
         self.manual = False
         self.allowed_events: list[str] = []
         self.params: dict[str, ParamValue] = {}
+        self.param_seq: dict[str, int] = {}
+        """Sequence number of the last update applied to each parameter."""
         self.meta: MachineMeta | None = None
         self.synced = False
         self.alive = False
@@ -286,6 +290,8 @@ class RemoteMachine:
         self.manual = snap.manual
         self.allowed_events = list(snap.allowed_events)
         self.params = dict(snap.params)
+        self.param_seq = {}
+        omitted = [n for n, p in snap.params.items() if p.omitted]
         if snap.meta is not None:
             self.meta = snap.meta
         was_alive = self.alive
@@ -299,6 +305,29 @@ class RemoteMachine:
         self._notify("resync")
         for msg in buffered:
             self._handle(msg)
+        if omitted:
+            self.directory._spawn(self._fetch_params(omitted, snap.seq, snap.epoch))
+
+    async def _fetch_params(self, names: list[str], since: int, epoch: str) -> None:
+        """Fetch, one request each, the parameters a snapshot had to leave out."""
+        for name in names:
+            try:
+                data = await self.directory.transport.request(
+                    rpc_subject(self.name, "param"),
+                    encode(ParamRequest(machine=self.name, param=name)),
+                    timeout=SNAPSHOT_TIMEOUT,
+                )
+                reply = decode(ParamReply, data)
+            except (TransportError, ValueError) as err:
+                log.warning("%s: could not fetch %s: %s", self.name, name, err)
+                continue
+            if reply.epoch != self.epoch or epoch != self.epoch or not self.synced:
+                return  # a newer incarnation or resync superseded this fetch
+            if self.param_seq.get(name, since) > since:
+                continue  # an update newer than the snapshot already arrived
+            self.params[name] = reply.value
+            self.param_seq[name] = reply.seq
+            self._notify("param")
 
     def mark_dead(self, reason: str) -> None:
         """Switch to the DEAD pseudo-state; parameters become stale."""
@@ -358,8 +387,9 @@ class RemoteMachine:
             self._notify("state")
         else:
             self.params[msg.param] = ParamValue(
-                value=msg.value, quality=msg.quality, ts=msg.ts, error=msg.error
+                packed=msg.packed, quality=msg.quality, ts=msg.ts, error=msg.error
             )
+            self.param_seq[msg.param] = msg.seq
             self._notify("param")
 
     # -- commands -----------------------------------------------------------------------
@@ -682,7 +712,7 @@ class ParamView:
         if r is None or not r.alive or not r.synced:
             return "stale"
         pv = self._pv
-        return "stale" if pv is None else pv.quality
+        return "stale" if pv is None or pv.omitted else pv.quality
 
     @property
     def error(self) -> str | None:

@@ -97,6 +97,26 @@ mode    = Setting(Mode)                  # an Enum or Literal: the UI shows a se
 Synchronous readers, writers and action callbacks run in the machine's own worker thread;
 `await self.run_blocking(fn, *args)` does the same from async code.
 
+### Large values
+
+Any type pydantic can validate works, including `list[list[float]]`, dicts and pydantic
+models; a reader may return a numpy array for a `list[...]` type. But parameters are meant
+for a machine's *key* values; bulk data (images, waveforms) should travel out of band, with
+a small parameter pointing at it (a file name, a frame number). The limits:
+
+- **Size**: a value must fit in one bus message — NATS's `max_payload`, 1 MiB by default.
+  The in-memory bus applies the same limit (`Tree.local(..., max_payload=...)` to mirror a
+  server configured otherwise), so the problem shows up in local tests. A value too large
+  is not published: the parameter gets quality `error` with the reason, logged once, while
+  the machine keeps the value locally and keeps working. Commands too large raise
+  `PayloadTooLarge` at the caller.
+- **Snapshots always fit**: values that do not fit in one snapshot are fetched separately,
+  so a machine with large parameters never looks DEAD.
+- **Event loop**: values above 64 KB are validated, encoded and compared in the machine's
+  worker thread, in chunks, and are then kept encoded (`self.frame` decodes on each
+  access). Returning a numpy array from the reader is cheapest. Rules should test summary
+  parameters, not large values.
+
 ## Liveness and resynchronisation
 
 Every runtime publishes a heartbeat per domain every `hb_interval` (1 s). A proxy marks a

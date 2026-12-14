@@ -30,6 +30,9 @@ ConnectionListener = Callable[[bool], Awaitable[None]]
 
 DEFAULT_BUCKET = "fsm_owners"
 
+DEFAULT_MAX_PAYLOAD = 1024 * 1024
+"""NATS's default maximum message size; the in-memory bus uses the same by default."""
+
 
 class KeyExists(Exception):
     """``kv_create`` found the key already present, or ``kv_update`` lost a race."""
@@ -82,6 +85,12 @@ class Transport(abc.ABC):
     def connected(self) -> bool:
         """Whether the transport currently has a working connection."""
 
+    @property
+    @abc.abstractmethod
+    def max_payload(self) -> int:
+        """Largest message (bytes) this transport accepts. Larger publishes, requests,
+        replies and KV values raise :class:`~fsm.errors.PayloadTooLarge`."""
+
     @abc.abstractmethod
     def add_connection_listener(self, listener: ConnectionListener) -> None:
         """Register a coroutine called on disconnection (``False``) and reconnection."""
@@ -111,7 +120,8 @@ class Transport(abc.ABC):
     @abc.abstractmethod
     async def serve(self, subject: str, handler: RequestHandler) -> Subscription:
         """Answer requests on ``subject``. Requests are handled concurrently, but each
-        handler is *started* in arrival order."""
+        handler is *started* in arrival order. A reply larger than :attr:`max_payload` is
+        not sent (it is logged); the requester then times out, as on NATS."""
 
     # -- key/value -------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from fsm.errors import NoResponders, TransportTimeout
+from fsm.errors import NoResponders, PayloadTooLarge, TransportTimeout
 from fsm.transport.base import KeyExists, subject_matches
 
 from .conftest import TransportFactory
@@ -257,3 +257,28 @@ async def test_kv_watch_returns_after_initial_values(transport_factory: Transpor
 
     await b.kv_watch("init.>", h)
     assert sorted(seen) == sorted(f"init.k{i}" for i in range(20))  # no waiting needed
+
+
+async def test_payload_limit(transport_factory: TransportFactory) -> None:
+    """Oversized messages fail the same way on every transport."""
+    a = await transport_factory()
+    b = await transport_factory()
+    limit = a.max_payload
+    assert limit >= 64 * 1024
+    big = b"x" * (limit + 1)
+    with pytest.raises(PayloadTooLarge) as info:
+        await a.publish("big.pub", big)
+    assert info.value.size == limit + 1 and info.value.limit == limit
+    with pytest.raises(PayloadTooLarge):
+        await a.request("big.req", big, timeout=1)
+    with pytest.raises(PayloadTooLarge):
+        await a.kv_put("big.kv", big)
+
+    async def huge_reply(subject: str, data: bytes) -> bytes:
+        return big
+
+    await b.serve("big.reply", huge_reply)
+    await asyncio.sleep(0.05)
+    with pytest.raises(TransportTimeout):  # never "no responders": it is alive
+        await a.request("big.reply", b"", timeout=0.3)
+    await a.publish("big.ok", b"x" * (limit - 1024))  # under the limit is fine
