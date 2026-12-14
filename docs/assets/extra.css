@@ -1,0 +1,6 @@
+/* small touches on top of mkdocs-material */
+.md-typeset .grid.cards > ul > li { border-radius: 8px; }
+.md-typeset img.screenshot { border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 6px; box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+.md-typeset .output { font-size: .75rem; }
+.md-typeset table:not([class]) th { white-space: nowrap; }

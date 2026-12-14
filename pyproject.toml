@@ -37,7 +37,7 @@ dev = [
     "pytest-timeout",
     "playwright>=1.40",
 ]
-docs = ["mkdocs>=1.6"]
+docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
 [project.scripts]
 fsm = "fsm.cli:main"
@@ -46,7 +46,7 @@ fsm = "fsm.cli:main"
 packages = ["src/fsm"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "examples"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [

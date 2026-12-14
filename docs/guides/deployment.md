@@ -1,0 +1,162 @@
+# Deployment
+
+A deployment is: one NATS server, and one `fsm run` process per group of domains, each on
+the PC its instruments are attached to.
+
+```mermaid
+flowchart LR
+    subgraph A ["pc-a (instruments)"]
+        RA["fsm run lab.py -d PSU -d TEMP"]
+    end
+    subgraph B ["pc-b (DAQ)"]
+        RB["fsm run lab.py -d DAQ"]
+    end
+    subgraph C ["pc-c (control room)"]
+        RC["fsm run lab.py -d LAB --ui"]
+        N(("nats-server -js"))
+    end
+    RA <--> N
+    RB <--> N
+    RC <--> N
+    U(["browsers, fsm CLI, scripts"]) <--> N
+    U -. "http :8080" .-> RC
+```
+
+## The NATS server
+
+One [nats-server](https://docs.nats.io/running-a-nats-service/introduction) is enough for a
+lab. Enable JetStream — it stores the ownership leases:
+
+```text title="/etc/nats/fsm.conf"
+listen: 0.0.0.0:4222
+jetstream {
+  store_dir: /var/lib/nats
+  max_memory_store: 64MB
+  max_file_store: 1GB
+}
+# max_payload: 1MB    # the default; fsm parameters must fit in one message
+```
+
+```console
+$ nats-server -c /etc/nats/fsm.conf
+```
+
+Any PC can host it; pick one that is always on. fsm reconnects automatically if the server
+restarts.
+
+## Splitting the tree
+
+Any split of domains over processes works, and the machine code does not change. Typically:
+
+- one process per instrument PC, hosting the domains of the instruments plugged into it;
+- coordinators wherever convenient — often with the UI, in the control room;
+- machines that share a physical bus (one GPIB adapter, one RS-485 line) in the same
+  process, so a lock can serialise them.
+
+```console
+pc-a$ fsm run lab.py --bus nats://pc-c:4222 -d PSU -d TEMP
+pc-b$ fsm run lab.py --bus nats://pc-c:4222 -d DAQ
+pc-c$ fsm run lab.py --bus nats://pc-c:4222 -d LAB --ui
+```
+
+## deploy.yaml
+
+Instead of repeating options, describe the deployment once and copy the same file to every
+PC:
+
+```yaml title="deploy.yaml"
+bus: nats://pc-c:4222
+hb_interval: 1.0
+
+domains:                 # domain -> host name; `fsm run` without --domain
+  PSU: pc-a              # hosts the domains mapped to the PC it runs on
+  TEMP: pc-a
+  DAQ: pc-b
+  LAB: pc-c
+
+machines:                # constructor arguments, by full machine name
+  PSU::PowerSupply:
+    resource: TCPIP0::192.168.0.5::INSTR
+  TEMP::Chiller:
+    resource: ASRL/dev/ttyUSB0::INSTR
+  HV::ch07:              # an instance not in MACHINES: give its class
+    class: HVChannel
+    channel: 7
+```
+
+```console
+pc-a$ fsm run lab.py --config deploy.yaml
+pc-c$ fsm run lab.py --config deploy.yaml --ui
+```
+
+The full format is in the [configuration reference](../reference/configuration.md).
+
+## As a service
+
+```ini title="/etc/systemd/system/fsm.service"
+[Unit]
+Description=fsm machines
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lab
+WorkingDirectory=/opt/lab
+ExecStart=/opt/lab/.venv/bin/fsm run lab.py --config deploy.yaml --ui
+Restart=always
+RestartSec=2
+# fsm logs to stderr; journald keeps it
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```console
+$ sudo systemctl enable --now fsm
+$ journalctl -u fsm -f
+```
+
+`Restart=always` matters: a restarted process comes back with fresh machines in their
+initial states, and everybody resynchronises with it.
+
+## What happens when things fail
+
+| event | effect |
+|---|---|
+| a process crashes | its machines are `DEAD` everywhere after 3 heartbeats; rules like `chiller.is_dead()` fire; ownership leases held by UIs or scripts in it expire |
+| it restarts | its machines start in their initial state; the others notice the new incarnation, fetch snapshots, re-evaluate rules |
+| a network cut | each side sees the other as `DEAD`; on reconnection the runtime announces itself again and everybody resynchronises |
+| the NATS server restarts | every process sees everything `DEAD` for a moment, reconnects, and resynchronises |
+| a driver call hangs | only that machine's worker thread is blocked; commands to it time out (`CommandTimeout`); the rest keeps running |
+| a reader raises | the parameter's quality becomes `error`; rules using it see *unknown* |
+
+Write coordinators so they survive restarts: check a child's state before commanding it.
+
+## Clocks
+
+Ownership leases expire by wall-clock time, and parameter timestamps come from the PC that
+read them. Keep the PCs synchronised with NTP (to well under a second).
+
+## Logging and monitoring
+
+- fsm logs to stderr through Python's `logging` (`fsm.*` loggers): every transition,
+  command, rejection, DEAD/alive change and forced action, with the machine and the sender.
+  `--log-level DEBUG` or `--debug` for more; `--debug` also warns when the event loop is
+  blocked for more than 100 ms.
+- `--prometheus 9108` serves `/metrics` for Prometheus; see [Exporting data](exporters.md).
+- The local expert view (`/local` on `127.0.0.1`) shows each machine's recent log, poll
+  timings and errors.
+
+## Upgrading
+
+Machines are defined by code, so an upgrade is: deploy the new code, restart the processes.
+Restart children before parents if a parent relies on a new child state. Messages between
+fsm versions are not guaranteed to be compatible: upgrade every PC together.
+
+## Security
+
+There is no authentication. Keep the NATS server and the UI on the lab network (NATS
+supports TLS and accounts if you need them — `--bus tls://...`), and treat ownership as a
+guard against accidents, not against malice. The local expert view only listens on
+`127.0.0.1`; reach it through an SSH tunnel.

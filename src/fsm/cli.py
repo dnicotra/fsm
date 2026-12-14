@@ -350,8 +350,13 @@ def get(
             )
             return
         typer.echo(f"{name}  {h.state}" + (f"  owner={h.owner}" if h.owner else ""))
-        if h.allowed_events:
-            typer.echo(f"  events: {', '.join(h.allowed_events)}")
+        automatic = set(h.meta.automatic) if h.meta else set()
+        manual = [e for e in h.allowed_events if e not in automatic]
+        auto = [e for e in h.allowed_events if e in automatic]
+        if manual:
+            typer.echo(f"  events: {', '.join(manual)}")
+        if auto:
+            typer.echo(f"  automatic: {', '.join(auto)}")
         for p in h.params:
             q = "" if p.quality == "ok" else f"  [{p.quality}]"
             typer.echo(f"  {p.name} = {_fmt_value(p.value, units.get(p.name))}{q}")

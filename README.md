@@ -1,5 +1,10 @@
 # fsm
 
+[![CI](https://github.com/dnicotra/fsm/actions/workflows/ci.yml/badge.svg)](https://github.com/dnicotra/fsm/actions/workflows/ci.yml)
+[![Docs](https://github.com/dnicotra/fsm/actions/workflows/docs.yml/badge.svg)](https://dnicotra.github.io/fsm/)
+
+**📖 Documentation: <https://dnicotra.github.io/fsm/>**
+
 **A lightweight, pure-Python way to run hierarchical, distributed state machines with their
 key parameters — for when Tango Controls or EPICS is too much.**
 
@@ -138,13 +143,25 @@ DAQ, authentication. Parameters can be exported to InfluxDB or Prometheus.
 
 ## Documentation
 
-[Quickstart](docs/quickstart.md) · [Concepts](docs/concepts.md) ·
-[Lab tutorial](docs/lab-tutorial.md) · [Web UI](docs/ui.md) · [CLI](docs/cli.md) ·
-[Deployment](docs/deployment.md) · [Testing](docs/testing.md) ·
-[Exporters](docs/exporters.md) · [Why not Tango or EPICS?](docs/why-not-tango-epics.md) ·
-[Design decisions](docs/notes/decisions.md) · [Changelog](CHANGELOG.md)
+The full documentation is at **<https://dnicotra.github.io/fsm/>**:
 
-Build the docs site with `pip install mkdocs && mkdocs build`.
+- [Getting started](https://dnicotra.github.io/fsm/getting-started/) — a one-hour tutorial,
+  from one machine to a distributed lab.
+- [Concepts](https://dnicotra.github.io/fsm/concepts/) — how it works.
+- [Guides](https://dnicotra.github.io/fsm/guides/) — instruments, rules, parameters,
+  ownership, panels, DAQ integration, testing, deployment.
+- [Examples](https://dnicotra.github.io/fsm/examples/) — runnable programs:
+
+| example | shows |
+|---|---|
+| [`examples/hello`](examples/hello/heater.py) | the basics: states, a reading, a setting, a rule |
+| [`examples/interlock`](examples/interlock/vacuum_hv.py) | a vacuum/HV interlock across two domains |
+| [`examples/crate`](examples/crate/crate.py) | 16 HV channels coordinated with `Children` |
+| [`examples/instrument`](examples/instrument/bench_psu.py) | a SCPI instrument on a serial port |
+| [`examples/daq`](examples/daq/daq_machine.py) | wrapping a separate DAQ process |
+| [`examples/lab`](examples/lab/lab.py) | everything together, with a synoptic UI |
+
+To build the documentation locally: `uv run --only-group docs mkdocs serve`.
 
 ## Development
 
