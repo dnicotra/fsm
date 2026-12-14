@@ -15,6 +15,7 @@ from fsm.sim import FakeInstrument
 LATENCY = 0.005  # seconds per call: real drivers block, so do these
 
 
+# --8<-- [start:psu]
 class FakePSU(FakeInstrument):
     """Bench power supply: current = voltage / load while the output is on."""
 
@@ -31,6 +32,7 @@ class FakePSU(FakeInstrument):
         return super().compute(key)
 
 
+# --8<-- [end:psu]
 class FakeChiller(FakeInstrument):
     """Chiller: the temperature relaxes exponentially (time constant ``tau``) towards the
     setpoint while cooling, towards ambient otherwise."""

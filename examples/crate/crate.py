@@ -16,6 +16,7 @@ from statemachine import State
 from fsm import Children, DistributedStateMachine, Monitored, Setting, Tree, instance
 
 
+# --8<-- [start:channel]
 class Channel(DistributedStateMachine, domain="HV"):
     """One channel. It trips by itself on over-current."""
 
@@ -53,6 +54,8 @@ class Channel(DistributedStateMachine, domain="HV"):
         self.powered = False
 
 
+# --8<-- [end:channel]
+# --8<-- [start:crate]
 class Crate(DistributedStateMachine, domain="CRATE", name="crate"):
     """Powers its channels as a group and summarises their health."""
 
@@ -87,6 +90,7 @@ class Crate(DistributedStateMachine, domain="CRATE", name="crate"):
                 await ch.send("reset")
 
 
+# --8<-- [end:crate]
 MACHINES = [Crate, *[instance(Channel, name=f"ch{i:02d}", number=i) for i in range(16)]]
 
 

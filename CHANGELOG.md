@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Documentation site (mkdocs-material, published to GitHub Pages by `docs.yml`): a
+  four-step tutorial, concepts, ten guides, an examples gallery, reference pages (CLI,
+  configuration, generated Python API, wire protocol), UI screenshots and diagrams.
+- Five new runnable examples, tested in CI (`tests/test_examples.py`,
+  `examples/hello/test_heater.py`): heater, vacuum interlock, HV crate, serial instrument,
+  DAQ integration.
+- Fixed: the `name=` class keyword never worked (it clashed with the metaclass's own
+  parameter). Predicate guards now have readable names in diagrams. `fsm get` lists
+  automatic events separately. Command log lines say what was asked.
+
 - Renamed the project from `statemachine-dist` to `fsm` (package, import name, command,
   environment variables, internal prefixes).
 - Large parameter values (decision D16): transports expose `max_payload` and raise

@@ -36,6 +36,7 @@ from fsm.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
 POLL = 0.2  # seconds; a real lab would poll every second or so
 
 
+# --8<-- [start:psu]
 class PowerSupply(DistributedStateMachine, domain="PSU"):
     """Bench power supply with an over-current trip."""
 
@@ -94,6 +95,7 @@ class PowerSupply(DistributedStateMachine, domain="PSU"):
         self.dev.reconnect()
 
 
+# --8<-- [end:psu]
 class Chiller(DistributedStateMachine, domain="TEMP"):
     """Chiller: ``stable`` once the temperature is within ±0.3 K of the setpoint."""
 
@@ -209,6 +211,7 @@ class HVChannel(DistributedStateMachine, domain="HV"):
         self.dev.write("ON 0")
 
 
+# --8<-- [start:measurement]
 class Measurement(DistributedStateMachine, domain="LAB"):
     """Top-level coordinator: commands go down, states come up."""
 
@@ -283,6 +286,7 @@ class Measurement(DistributedStateMachine, domain="LAB"):
                 await ch.send("reset")
 
 
+# --8<-- [end:measurement]
 HV_CHANNELS = [instance(HVChannel, name=f"ch{i:02d}", channel=i) for i in range(4)]
 
 MACHINES = [Measurement, PowerSupply, Chiller, Digitizer, *HV_CHANNELS]

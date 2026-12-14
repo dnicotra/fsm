@@ -21,7 +21,13 @@ from statemachine.exceptions import InvalidDefinition
 from statemachine.factory import StateMachineMetaclass
 from statemachine.transition_list import TransitionList
 
-from ._compat import StateNamespace, WhenTransitionList, action_callback_names, make_offloaded
+from ._compat import (
+    StateNamespace,
+    WhenTransitionList,
+    action_callback_names,
+    label_predicate_guards,
+    make_offloaded,
+)
 from .params import Param, param_state
 from .proxies import (
     ChildProxy,
@@ -304,6 +310,8 @@ class DistributedMeta(StateMachineMetaclass):
                     f"3.x uses that attribute internally (choose e.g. 'configure')"
                 )
         super().__init__(cls_name, bases, dict(namespace))  # type: ignore[arg-type]
+        if cls.states:
+            label_predicate_guards(cls)
         params: dict[str, Param[Any]] = {}
         rels: dict[str, Relationship] = {}
         for base in reversed(cls.__mro__[1:]):

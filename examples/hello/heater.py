@@ -37,6 +37,7 @@ class SimulatedHeater:
         return round(self._temp, 2)
 
 
+# --8<-- [start:machine]
 class Heater(DistributedStateMachine, domain="LAB"):
     """A heater: switch it on, choose a target, and it trips if it overheats."""
 
@@ -81,9 +82,11 @@ class Heater(DistributedStateMachine, domain="LAB"):
         self.hw.runaway = False
 
 
+# --8<-- [end:machine]
 MACHINES = [Heater]
 
 
+# --8<-- [start:main]
 async def main() -> None:
     async with Tree.local(Heater) as tree:
         heater = await tree.get("LAB::Heater")
@@ -106,5 +109,6 @@ async def main() -> None:
         print("reset ->", await heater.send("reset"))
 
 
+# --8<-- [end:main]
 if __name__ == "__main__":
     asyncio.run(main())

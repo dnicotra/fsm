@@ -1,25 +1,142 @@
 site_name: fsm
-site_description: Hierarchical, distributed state machines on python-statemachine
+site_description: >-
+  Hierarchical, distributed state machines with their key parameters, in pure Python —
+  for when Tango Controls or EPICS is too much.
+site_url: https://dnicotra.github.io/fsm/
 repo_url: https://github.com/dnicotra/fsm
+repo_name: dnicotra/fsm
+edit_uri: edit/main/docs/
 docs_dir: docs
+copyright: fsm — built on python-statemachine
+
 theme:
-  name: readthedocs
+  name: material
+  icon:
+    logo: material/state-machine
+    repo: fontawesome/brands/github
+  favicon: assets/favicon.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+
+extra_css:
+  - assets/extra.css
+
 markdown_extensions:
+  - abbr
   - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
   - tables
   - toc:
       permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            members_order: source
+            separate_signature: true
+            signature_crossrefs: true
+            show_signature_annotations: true
+            merge_init_into_class: true
+            filters: ["!^_"]
+
 nav:
   - Home: index.md
-  - Quickstart: quickstart.md
+  - Getting started:
+      - getting-started/index.md
+      - Installation: getting-started/installation.md
+      - 1. Your first machine: getting-started/first-machine.md
+      - 2. Machines working together: getting-started/coordinating.md
+      - 3. Going distributed: getting-started/distributed.md
+      - 4. Operating the lab: getting-started/operating.md
   - Concepts: concepts.md
-  - Lab tutorial: lab-tutorial.md
-  - Web UI: ui.md
-  - CLI: cli.md
-  - Deployment: deployment.md
-  - Testing: testing.md
-  - Exporters: exporters.md
-  - Why not Tango or EPICS?: why-not-tango-epics.md
-  - Design notes:
-      - python-statemachine API: notes/statemachine-api.md
-      - Decisions: notes/decisions.md
+  - Guides:
+      - guides/index.md
+      - Wrapping instruments: guides/instruments.md
+      - Rules and interlocks: guides/rules.md
+      - Parameters: guides/parameters.md
+      - Ownership and partitioning: guides/ownership.md
+      - Panels and synoptics: guides/panels.md
+      - Integrating a DAQ: guides/daq.md
+      - Testing: guides/testing.md
+      - Deployment: guides/deployment.md
+      - Exporting data: guides/exporters.md
+      - Troubleshooting: guides/troubleshooting.md
+  - Examples:
+      - examples/index.md
+      - A heater: examples/hello.md
+      - Vacuum interlock: examples/interlock.md
+      - HV crate: examples/crate.md
+      - Serial instrument: examples/instrument.md
+      - DAQ integration: examples/daq.md
+      - The example lab: examples/lab.md
+  - Reference:
+      - reference/index.md
+      - Command line: reference/cli.md
+      - Configuration: reference/configuration.md
+      - Python API: reference/api.md
+      - Wire protocol: reference/protocol.md
+  - About:
+      - Why not Tango or EPICS?: why-not-tango-epics.md
+      - Design decisions: notes/decisions.md
+      - python-statemachine notes: notes/statemachine-api.md
+      - Changelog: changelog.md

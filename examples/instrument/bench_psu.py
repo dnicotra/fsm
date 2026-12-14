@@ -88,6 +88,7 @@ def open_port(resource: str) -> Port:
 SIMULATOR = SimulatedPort()  # module-level so the demo can "unplug the cable"
 
 
+# --8<-- [start:scpi]
 class Scpi:
     """Line-based SCPI over a port, safe to share between threads."""
 
@@ -114,6 +115,8 @@ class Scpi:
             self.port = open_port(self.resource)
 
 
+# --8<-- [end:scpi]
+# --8<-- [start:machine]
 class BenchPSU(DistributedStateMachine, domain="BENCH", name="psu"):
     """A bench supply that tracks its own link to the instrument."""
 
@@ -175,6 +178,7 @@ class BenchPSU(DistributedStateMachine, domain="BENCH", name="psu"):
         self.scpi.reopen()
 
 
+# --8<-- [end:machine]
 MACHINES = [BenchPSU]
 
 

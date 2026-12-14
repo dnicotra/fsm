@@ -10,6 +10,8 @@
 3. Finding which instance attributes the library will call as actions, so the runtime can
    run the synchronous ones in a thread pool (:func:`action_callback_names`). This reads
    the class' callback specs, which are not public API.
+4. Readable names for predicate guards in diagrams (:func:`label_predicate_guards`), also
+   through the callback specs.
 """
 
 from __future__ import annotations
@@ -145,6 +147,22 @@ def _all_spec_lists(cls: type) -> Iterator[Any]:
     yield cls._specs  # type: ignore[attr-defined]
     for visited in iterate_states_and_transitions(cls.states):  # type: ignore[attr-defined]
         yield visited._specs
+
+
+def label_predicate_guards(cls: type) -> None:
+    """Give predicate guards readable names in diagrams and messages.
+
+    The library records a callable guard's name when the transition is created, which is
+    before relationship descriptors know their attribute names; once the class is built,
+    replace the placeholder (``_fsm_pred_N``) with the predicate's description, e.g.
+    ``vacuum.is_('good')``. Only the label changes: guards are resolved by object.
+    """
+    from .rules import Predicate
+
+    for specs in _all_spec_lists(cls):
+        for spec in specs:
+            if isinstance(spec.func, Predicate):
+                spec.attr_name = spec.func.describe()
 
 
 def action_callback_names(cls: type) -> list[str]:

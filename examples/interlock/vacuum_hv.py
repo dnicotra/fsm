@@ -30,6 +30,7 @@ from fsm import (
 )
 
 
+# --8<-- [start:gauge]
 class VacuumGauge(DistributedStateMachine, domain="VAC", name="gauge"):
     """A pumping station with its gauge. `good` below 1e-5 mbar, lost above 1e-4."""
 
@@ -64,6 +65,8 @@ class VacuumGauge(DistributedStateMachine, domain="VAC", name="gauge"):
         self.pumping_since = None
 
 
+# --8<-- [end:gauge]
+# --8<-- [start:hv]
 class HighVoltage(DistributedStateMachine, domain="HV", name="supply"):
     """A high-voltage supply interlocked on the vacuum gauge (a Peer: read-only)."""
 
@@ -114,6 +117,7 @@ class HighVoltage(DistributedStateMachine, domain="HV", name="supply"):
         self.start_v, self.target = 0.0, 0.0  # a trip drops the output at once
 
 
+# --8<-- [end:hv]
 MACHINES = [VacuumGauge, HighVoltage]
 
 

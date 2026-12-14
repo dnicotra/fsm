@@ -1,148 +1,148 @@
 # Concepts
 
-## Machines and domains
+This page explains the moving parts and how they fit together. The guides go into each one
+in depth.
 
-```python
-class PowerSupply(DistributedStateMachine, domain="PSU"):
-    ...
+## The big picture
+
+Physically, machines run in processes on different PCs, all connected to one bus:
+
+```mermaid
+flowchart LR
+    subgraph PCA ["PC A: fsm run lab.py -d PSU -d TEMP"]
+        PSU["PSU::PowerSupply"]
+        CH["TEMP::Chiller"]
+    end
+    subgraph PCB ["PC B: fsm run lab.py -d LAB -d DAQ --ui"]
+        M["LAB::Measurement"]
+        DAQ["DAQ::Digitizer"]
+        UI(["web UI"])
+    end
+    NATS(("NATS bus"))
+    PCA <--> NATS
+    PCB <--> NATS
+    CLI(["fsm CLI, scripts"]) <--> NATS
 ```
 
-`domain=` registers the machine in a domain. A domain is the unit of deployment: a
-process hosts one or more domains, and each domain publishes a heartbeat. The full name of
-a machine is `"DOMAIN::Name"`, by default `"PSU::PowerSupply"`. Use `name=` for another
-default, and `instance(cls, name=..., **kwargs)` to host several instances of a class:
+Logically, they form a tree, wherever each one runs — commands go down, states come up:
 
-```python
-MACHINES = [Measurement, PowerSupply,
-            *[instance(HVChannel, name=f"ch{i:02d}", channel=i) for i in range(16)]]
+```mermaid
+flowchart TB
+    M["LAB::Measurement"] -- commands --> PSU["PSU::PowerSupply"] & CH["TEMP::Chiller"] & DAQ["DAQ::Digitizer"]
+    DAQ -. "peer (read-only)" .-> CH
 ```
 
-Without a runtime, a `DistributedStateMachine` is exactly a python-statemachine
-`StateMachine`. Hosted by a runtime it also publishes its state and parameters, serves
-commands from other processes, polls its readers and evaluates its rules.
+- A **machine** is a `DistributedStateMachine`: a python-statemachine class that also has a
+  domain, parameters and relationships.
+- A **runtime** (`fsm run`, or `Tree.local` in a script) hosts the machines of one or more
+  **domains**. It polls their parameters, serves the commands sent to them, evaluates their
+  rules, and publishes their state.
+- Runtimes talk over a **bus**: NATS between processes, or an in-memory bus inside one
+  process. Your code never sees the bus.
+- **Clients** — the CLI, the web UI, a script using `Tree.connect` — see every machine on
+  the bus through **handles**.
 
-!!! note
-    python-statemachine 3.x reserves the name `prepare`; an event cannot be called that.
+## Names and domains
 
-## Relationships
-
-```python
-class Measurement(DistributedStateMachine, domain="LAB"):
-    psu     = Child("PSU::PowerSupply")
-    chans   = Children("HV::ch{00..15}")       # brace expansion, also {a,b,c}
-    chiller = Peer("TEMP::Chiller")            # read-only view
-```
-
-On an instance these are proxies:
-
-| | `Child` | `Children` | `Peer` |
-|---|---|---|---|
-| `.state`, `.is_(*states)`, `.is_dead()` | ✓ | per member | ✓ |
-| `.params.x.value / .quality` | ✓ | per member | ✓ |
-| `await .send(event, **kw, timeout=5)` | ✓ | concurrent, `ExceptionGroup` on failures | — |
-| `await .params.x.set(v)` | ✓ | per member | — |
-| `.any() .all() .none() .count()`, iteration, `["ch03"]`, `.excluded` | — | ✓ | — |
-
-`.state` is the state name, or the pseudo-states `DEAD` (the domain stopped sending
-heartbeats) and `UNKNOWN` (no trusted information yet). `send` raises the library's
-`TransitionNotAllowed` when the owner side rejects the event, `MachineDead`,
-`CommandTimeout` or `NotOwner`.
-
-## Rules: `.when()`
+Every machine has a full name `DOMAIN::name`:
 
 ```python
-trip     = on.to(fault).when(current.above(2.0))
-to_error = (ready.to(error) | running.to(error)).when(
-    psu.is_("fault") | chiller.is_dead() | chans.any("tripped")
-)
-start    = ready.to(running, cond=chiller.is_("stable"))     # predicates are guards too
+class PowerSupply(DistributedStateMachine, domain="PSU"):           # PSU::PowerSupply
+class Gauge(DistributedStateMachine, domain="VAC", name="gauge"):     # VAC::gauge
+instance(Channel, name="ch03", number=3)                              # HV::ch03
 ```
 
-`.when(predicate)` makes a transition **automatic**: it fires whenever the predicate holds
-while the machine is in one of the transition's source states. Rules are re-evaluated
-after any change of a related machine's state or parameters, of the machine's own
-parameters, and after every local transition. They are checked in declaration order, one
-firing per cycle, then re-evaluated. More than 32 automatic transitions for one trigger is a
-loop: it is logged, the machine stays where it is and automatic transitions pause until the
-next command (`RuleLoopError`).
+The **domain** is the unit of deployment: `fsm run lab.py --domain PSU` hosts every machine
+of domain `PSU` found in `lab.py`. Put machines that must run on the same PC (because they
+share an instrument bus, say) in the same domain. Each domain sends its own heartbeat.
 
-Predicates: `rel.is_(*states)`, `rel.is_dead()`, `children.any/all/none(*states)`,
-`children.count(*states) >= n`, `param.above(x) / below(x) / between(a, b) / equals(x) /
-outside_limits()` (own parameters by name, related ones as `rel.params.x`), and
-`predicate(fn, label, uses=[...])` for anything else. Compose with `|`, `&`, `~`.
+## What a hosted machine gets
 
-**No rule fires on stale information.** Predicates use three-valued logic: an `UNKNOWN`
-machine, or a parameter whose quality is not `ok`, makes an atom *unknown*, and `~unknown`
-is unknown too. A rule fires (and a guard passes) only on a definite *true*.
+```mermaid
+flowchart LR
+    cmds(["commands, setting writes"]) --> Q["FIFO queue"] --> W["machine logic<br/>(event loop)"]
+    W --> T["worker thread<br/>(your blocking calls)"]
+    P["pollers<br/>read_x() every N s"] --> T
+    W --> O["outbox"] --> pub(["state and parameter<br/>publications"])
+    rel(["changes of related machines"]) --> R["rule evaluation"] --> Q
+```
 
-The function form `when(transitions, predicate)` is available where the method form is not
-(transitions inside `State.Compound` bodies).
+- **One queue per machine.** Commands are processed strictly in arrival order and never
+  overlap with rule evaluation.
+- **One worker thread per machine.** Plain (non-`async`) callbacks, `read_x()` and
+  `write_x()` run there, so a driver that blocks for a second holds up only its own machine.
+  Calls to one instrument never run concurrently, which is what most drivers expect.
+- **An ordered outbox.** State and parameter updates are published in order, each with a
+  sequence number.
+
+## Relationships and proxies
+
+On an instance, relationship attributes are **proxies** that always hold the latest known
+state of the other machine:
+
+```python
+self.psu.state                       # "on", or "DEAD", or "UNKNOWN"
+self.psu.is_("on", "ramping")        # True / False
+self.psu.params.current.value        # 1.2
+await self.psu.send("switch_off")    # returns the new state, or raises
+await self.chans.send("switch_on")   # all children at once
+```
+
+`Child` and `Children` can be commanded; `Peer` is read-only. See
+[Machines working together](getting-started/coordinating.md).
+
+## Rules
+
+`.when(predicate)` makes a transition fire by itself whenever the predicate holds while the
+machine is in one of the transition's source states. Predicates are built from
+relationships and parameters (`psu.is_("fault")`, `current.above(2.0)`,
+`chans.count("tripped") >= 3`), combine with `| & ~`, and also work as `cond=` guards.
+
+Rules use **three-valued logic**: information that is stale (a machine `UNKNOWN`, a
+parameter whose reader is failing) is *unknown*, and a rule fires only on a definite *true*.
+See [Rules and interlocks](guides/rules.md).
 
 ## Parameters
 
-```python
-voltage = Monitored(float, unit="V", every=1.0, deadband=0.01, limits=(0, 30))
-v_set   = Setting(float, unit="V", range=(0, 30), allowed_in=["off", "on"], default=0.0)
-mode    = Setting(Mode)                  # an Enum or Literal: the UI shows a select
+`Monitored` values are polled from `read_x()`; `Setting` values are validated, then written
+with `write_x(value)`. Both carry a unit, a quality (`ok`, `stale`, `error`) and a
+timestamp, and are published when they change. See [Parameters](guides/parameters.md).
+
+## Liveness: DEAD and UNKNOWN
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    UNKNOWN --> alive : snapshot received
+    alive --> UNKNOWN : new incarnation, sequence gap, reconnection
+    alive --> DEAD : 3 heartbeats missed / no responders
+    DEAD --> UNKNOWN : heartbeat again
+    UNKNOWN --> DEAD : snapshot failed
+    state "state name (alive)" as alive
 ```
 
-- A `Monitored` named `x` is read by `read_x()` every `every` seconds and published when it
-  changes (by more than `deadband`). If the reader raises, the quality becomes `error` and
-  the message is kept for the local view. `every=None` means "computed": assign
-  `self.x = value` in your code.
-- A `Setting` named `x` is written through `write_x(value)` after owner-side validation
-  (type, `range`, Enum/Literal choices, `allowed_in` states). `SettingRejected` otherwise.
-- On an instance, `self.x` is the current value.
+Each proxy decides this on its own:
 
-Synchronous readers, writers and action callbacks run in the machine's own worker thread;
-`await self.run_blocking(fn, *args)` does the same from async code.
+- **DEAD**: no heartbeat from the machine's domain for 3 heartbeat intervals, or a command
+  found nobody listening. Its parameters become `stale`; `is_dead()` is true.
+- **UNKNOWN**: before trusting the published updates — at start-up, after a reconnection,
+  after a missed update, when the machine's process restarted — the proxy asks for a
+  snapshot. Until it arrives (usually milliseconds), the state is `UNKNOWN`.
 
-### Large values
+A slow command is **not** a dead machine: it raises `CommandTimeout`, nothing more.
 
-Any type pydantic can validate works, including `list[list[float]]`, dicts and pydantic
-models; a reader may return a numpy array for a `list[...]` type. But parameters are meant
-for a machine's *key* values; bulk data (images, waveforms) should travel out of band, with
-a small parameter pointing at it (a file name, a frame number). The limits:
+## Ownership
 
-- **Size**: a value must fit in one bus message — NATS's `max_payload`, 1 MiB by default.
-  The in-memory bus applies the same limit (`Tree.local(..., max_payload=...)` to mirror a
-  server configured otherwise), so the problem shows up in local tests. A value too large
-  is not published: the parameter gets quality `error` with the reason, logged once, while
-  the machine keeps the value locally and keeps working. Commands too large raise
-  `PayloadTooLarge` at the caller.
-- **Snapshots always fit**: values that do not fit in one snapshot are fetched separately,
-  so a machine with large parameters never looks DEAD.
-- **Event loop**: values above 64 KB are validated, encoded and compared in the machine's
-  worker thread, in chunks, and are then kept encoded (`self.frame` decodes on each
-  access). Returning a numpy array from the reader is cheapest. Rules should test summary
-  parameters, not large values.
+A user *takes* a machine; ownership flows down `Child` links; commands from anyone else are
+refused with `NotOwner`; leases expire if their holder crashes. A parent can **exclude** a
+child, and a machine can be put in **manual** mode. See
+[Ownership and partitioning](guides/ownership.md).
 
-## Liveness and resynchronisation
+## What fsm deliberately does not do
 
-Every runtime publishes a heartbeat per domain every `hb_interval` (1 s). A proxy marks a
-machine `DEAD` after `3 × hb_interval` without one, or when a command or snapshot finds
-nobody listening; its parameters become `stale`. Before trusting published deltas — at
-start, after a reconnection, after a sequence gap or when the publishing process restarted
-— a proxy fetches a snapshot; until it arrives the machine is `UNKNOWN`. After a resync the
-rules of every machine that depends on it are re-evaluated.
-
-Commands to one machine are processed strictly in order. A command's timeout does not mark
-the machine dead (it may just be slow).
-
-## Ownership and partitioning
-
-```python
-await tree.take("LAB::Measurement")      # lease in the KV store, renewed while you run
-await tree.release("LAB::Measurement")
-await tree.exclude("LAB::Measurement", "HV::ch07")
-await tree.set_manual("PSU::PowerSupply", True)
-```
-
-- A lease expires by itself if its holder crashes.
-- Ownership propagates down `Child` links: owning the coordinator means owning its
-  children. Commands and Setting writes from anyone else get `NotOwner`; an unowned machine
-  accepts anyone.
-- An **excluded** child is ignored by its parent's rules and `Children` aggregates, receives
-  no commands from it and leaves its ownership tree (someone else can take it).
-- In **manual** mode a machine ignores its parent's commands but still publishes its state.
-- The local UI can force-take ownership (logged).
+- **Free-standing datapoints.** Every value belongs to a machine; ask "would this make
+  sense without a state machine?" — if yes, it does not belong in fsm.
+- **History.** Trends in the UI live in the browser; for long-term storage, export to
+  [InfluxDB or Prometheus](guides/exporters.md).
+- **Alarms, authentication, high-rate data.** Use the tools made for them; for data, see
+  [Integrating a DAQ](guides/daq.md).

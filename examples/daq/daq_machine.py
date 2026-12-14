@@ -48,6 +48,7 @@ class DaqClient:
         return reply
 
 
+# --8<-- [start:digitizer]
 class Digitizer(DistributedStateMachine, domain="DAQ", name="digitizer"):
     """The DAQ as a state machine. Slow operations are *states*, ended by rules on the
     DAQ's own status — never long callbacks."""
@@ -108,6 +109,7 @@ class Digitizer(DistributedStateMachine, domain="DAQ", name="digitizer"):
         self.daq.call("stop")
 
 
+# --8<-- [end:digitizer]
 class Bias(DistributedStateMachine, domain="BIAS", name="supply"):
     """Slow control whose values belong in every data file's header."""
 
@@ -118,6 +120,7 @@ class Bias(DistributedStateMachine, domain="BIAS", name="supply"):
     voltage = Setting(float, unit="V", range=(0, 200), default=80.0)
 
 
+# --8<-- [start:runcontrol]
 class RunControl(DistributedStateMachine, domain="RUN", name="control"):
     """Numbers runs, records the conditions, and follows the DAQ."""
 
@@ -161,6 +164,7 @@ class RunControl(DistributedStateMachine, domain="RUN", name="control"):
         await self.daq.send("stop")
 
 
+# --8<-- [end:runcontrol]
 MACHINES = [RunControl, Digitizer, Bias]
 
 
