@@ -281,17 +281,21 @@ class DistributedMeta(StateMachineMetaclass):
     parameters, relationships and rules."""
 
     @classmethod
-    def __prepare__(mcs, name: str, bases: tuple[type, ...], **kwargs: Any) -> StateNamespace:  # type: ignore[override]
+    def __prepare__(
+        mcs, cls_name: str, bases: tuple[type, ...], /, **kwargs: Any
+    ) -> StateNamespace:
         return StateNamespace()
 
     def __new__(
-        mcs, name: str, bases: tuple[type, ...], namespace: dict[str, Any], **kwargs: Any
+        mcs, cls_name: str, bases: tuple[type, ...], namespace: dict[str, Any], /, **kwargs: Any
     ) -> DistributedMeta:
-        return super().__new__(mcs, name, bases, dict(namespace), **kwargs)
+        # positional-only: `name=` is a class keyword of DistributedStateMachine
+        return super().__new__(mcs, cls_name, bases, dict(namespace), **kwargs)
 
     def __init__(
-        cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], **kwargs: Any
+        cls, cls_name: str, bases: tuple[type, ...], namespace: dict[str, Any], /, **kwargs: Any
     ) -> None:
+        name = cls_name
         for reserved in _RESERVED_EVENT_NAMES:
             value = namespace.get(reserved)
             if isinstance(value, TransitionList):
@@ -299,7 +303,7 @@ class DistributedMeta(StateMachineMetaclass):
                     f"{name}: an event cannot be called {reserved!r}: python-statemachine "
                     f"3.x uses that attribute internally (choose e.g. 'configure')"
                 )
-        super().__init__(name, bases, dict(namespace))  # type: ignore[arg-type]
+        super().__init__(cls_name, bases, dict(namespace))  # type: ignore[arg-type]
         params: dict[str, Param[Any]] = {}
         rels: dict[str, Relationship] = {}
         for base in reversed(cls.__mro__[1:]):

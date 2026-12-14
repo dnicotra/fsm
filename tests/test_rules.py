@@ -318,3 +318,15 @@ async def test_peer_is_read_only_and_dead_unknown(tree_factory: TreeFactory) -> 
     await tree.revive("SW")
     await handle.wait_for("fine", timeout=2)
     assert UNKNOWN not in (w.other.state,)  # type: ignore[attr-defined]
+
+
+async def test_name_class_keyword(tree_factory: TreeFactory) -> None:
+    class Gauge(DistributedStateMachine, domain="VAC", name="gauge"):
+        vented = State(initial=True)
+        good = State()
+        pump = vented.to(good)
+        vent = good.to(vented)
+
+    assert Gauge.fsm_default_name() == "VAC::gauge"
+    tree = await tree_factory(Gauge, hb_interval=0.1)
+    assert await (await tree.get("VAC::gauge")).send("pump") == "good"

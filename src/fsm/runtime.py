@@ -588,7 +588,7 @@ class MachineHost:
                     result = await self.control(cmd)
                     reply = CommandReply(id=cmd.id, ok=True, new_state=self.state, result=result)
         except TransitionNotAllowed as err:
-            self.log("warning", f"rejected {cmd.event!r} from {cmd.sender or '?'}: {err}")
+            self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
             reply = CommandReply(
                 id=cmd.id,
                 ok=False,
@@ -597,9 +597,7 @@ class MachineHost:
                 error_msg=str(err),
             )
         except CommandRejected as err:
-            self.log(
-                "warning", f"rejected {cmd.kind} {cmd.event!r} from {cmd.sender or '?'}: {err}"
-            )
+            self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
             kind = (
                 type(err).__name__
                 if isinstance(err, (NotOwner, SettingRejected))
@@ -609,7 +607,7 @@ class MachineHost:
                 id=cmd.id, ok=False, new_state=self.state, error_type=kind, error_msg=str(err)
             )
         except Exception as err:
-            self.log("error", f"{cmd.kind} {cmd.event!r} failed: {type(err).__name__}: {err}")
+            self.log("error", f"{_describe(cmd)} failed: {type(err).__name__}: {err}")
             log.debug("traceback", exc_info=True)
             reply = CommandReply(
                 id=cmd.id,
@@ -827,6 +825,15 @@ def short_repr(value: Any, limit: int = 80) -> str:
         return f"<{type(value).__name__} {shape}>"
     text = repr(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _describe(cmd: CommandMsg) -> str:
+    """Human-readable form of a command, for logs."""
+    if cmd.kind == "set":
+        return f"set {cmd.kwargs.get('param')}={short_repr(cmd.kwargs.get('value'), 40)}"
+    if cmd.kind == "control":
+        return f"{cmd.event} {short_repr(cmd.kwargs, 60)}" if cmd.kwargs else cmd.event
+    return f"event {cmd.event!r}"
 
 
 def _state_value(machine: DistributedStateMachine, state_id: str) -> Any:
