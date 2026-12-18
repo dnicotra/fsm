@@ -7,7 +7,10 @@ against a built-in simulator by default.
 **Shows:** blocking driver calls in the machine's worker thread, a lock around each
 transaction, a reader that raises (quality `error`) versus a `link` parameter for rules,
 an `offline` state, an `async` multi-step callback with `run_blocking`, a `reconnect()`
-hook, constructor arguments from `deploy.yaml`.
+hook, constructor arguments from `deploy.yaml`, and the
+[lifecycle hooks](../guides/instruments.md#restarts-and-shutdown): `fsm_resume()` asking
+the supply whether its output is on after a crash, `fsm_shutdown()` switching it off on a
+normal stop.
 
 ```mermaid
 stateDiagram-v2
@@ -29,6 +32,8 @@ output on: 12.0 V, 1.5 A
 unplugging the cable...
 state offline | voltage: error - OSError: write failed: device disconnected
 link back -> state off
+after a crash and a restart -> state on (resumed from OUTP?)
+stopped normally -> output off
 ```
 
 On real hardware (`pip install "fsm[visa]"`):

@@ -192,6 +192,8 @@ class MachineHost:
         self._last_published: tuple[Any, ...] | None = None
         self._meta: MachineMeta | None = None
         self.started = False
+        self.resumed = False
+        """Whether ``fsm_resume()`` chose the start state (set during construction)."""
         self.loop: asyncio.AbstractEventLoop | None = None
 
     # -- construction -----------------------------------------------------------------
@@ -228,7 +230,8 @@ class MachineHost:
         for name in self.cls.fsm_params:
             self._start_poll(name)
         self.started = True
-        self.log("info", f"started in state {self.machine.state_name}")
+        how = "resumed by fsm_resume()" if self.resumed else "initial state"
+        self.log("info", f"started in state {self.machine.state_name} ({how})")
 
     def connect_relationships(self) -> None:
         """Track every related machine and re-evaluate rules when one changes."""
@@ -241,6 +244,44 @@ class MachineHost:
                 if rel.kind != "peer":
                     self.runtime.announce_parent(n, self.name)
         self.request_evaluate()
+
+    async def shut_down(self, timeout: float) -> None:
+        """Graceful part of a stop: stop serving commands, interrupt the running command
+        (a running rule cascade may finish), stop polling, then call the machine's
+        ``fsm_shutdown()`` hook, all within ``timeout`` seconds."""
+        machine = self.machine
+        if machine is None or not self.started:
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        for sub in self._subs:
+            with contextlib.suppress(TransportError):
+                await sub.unsubscribe()
+        self._subs.clear()
+        if self._action is not None and self._action.interruptible:
+            await self._interrupt("shutdown")
+        action = self._action
+        if action is not None and action.task is not None:
+            await asyncio.wait({action.task}, timeout=max(0.0, deadline - loop.time()))
+        self.started = False  # no more rule evaluations
+        polls = list(self._poll_tasks.values())
+        for task in polls:
+            task.cancel()
+        for task in polls:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._poll_tasks.clear()
+        if type(machine).fsm_shutdown is DistributedStateMachine.fsm_shutdown:
+            return  # not overridden
+        self.log("info", "fsm_shutdown()")
+        try:
+            await asyncio.wait_for(
+                self._call(machine.fsm_shutdown), max(0.1, deadline - loop.time())
+            )
+        except TimeoutError:
+            self.log("error", f"fsm_shutdown() did not finish within {timeout:g} s")
+        except Exception as err:
+            self.log("error", f"fsm_shutdown() failed: {type(err).__name__}: {err}")
 
     async def stop(self) -> None:
         """Stop everything this host runs (the machine object is dropped)."""
@@ -1220,6 +1261,7 @@ class DomainRuntime:
         own_transport: bool = True,
         debug: bool = False,
         lease_ttl: float = 10.0,
+        shutdown_timeout: float = 10.0,
     ) -> None:
         from .ownership import Ownership
 
@@ -1228,6 +1270,7 @@ class DomainRuntime:
         self.hb_interval = hb_interval
         self.own_transport = own_transport
         self.debug = debug
+        self.shutdown_timeout = shutdown_timeout
         self.epoch = new_id()[:12]
         self.hostname = socket.gethostname()
         self.directory = Directory(transport, hb_interval)
@@ -1329,8 +1372,18 @@ class DomainRuntime:
         for host in self.hosts.values():
             host.connect_relationships()
 
-    async def stop(self) -> None:
-        """Stop hosting (heartbeats stop, so peers will see these machines as DEAD)."""
+    async def stop(self, *, graceful: bool = True) -> None:
+        """Stop hosting (heartbeats stop, so peers will see these machines as DEAD).
+
+        With ``graceful`` (the default: Ctrl+C, ``SIGTERM``, closing a tree) every hosted
+        machine first stops serving commands, has its running command interrupted and its
+        ``fsm_shutdown()`` hook called, within ``shutdown_timeout`` seconds in all.
+        ``graceful=False`` stops at once, like a crash (``Tree.kill``).
+        """
+        if graceful and self.started:
+            await asyncio.gather(
+                *(host.shut_down(self.shutdown_timeout) for host in self.hosts.values())
+            )
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):

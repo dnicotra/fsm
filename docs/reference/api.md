@@ -18,7 +18,7 @@ from fsm import (
 
 ::: fsm.DistributedStateMachine
     options:
-      members: [fsm_name, active_state_ids, state_name, run_blocking, fsm_sleep, fsm_interrupted, fsm_default_name]
+      members: [fsm_name, active_state_ids, state_name, run_blocking, fsm_sleep, fsm_interrupted, fsm_resume, fsm_shutdown, fsm_default_name]
 
 ::: fsm.instance
 

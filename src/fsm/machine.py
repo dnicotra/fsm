@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import inspect
 import logging
 import threading
 import time
@@ -400,9 +401,43 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
                     continue
                 method = getattr(self, attr)
                 self.__dict__[attr] = make_offloaded(method, host.run_callback)
+            if not args and "model" not in kwargs:
+                model = _resume_model(self, host, kwargs.get("state_field", "state"))
+                if model is not None:
+                    kwargs["model"] = model
         else:
             binding(self)
         super().__init__(*args, **kwargs)
+
+    # -- lifecycle hooks (override them) --------------------------------------------------
+
+    def fsm_resume(self) -> str | None:
+        """Override to start a hosted machine in the state its hardware is in.
+
+        Called once, while the machine is constructed — after your ``__init__`` opened the
+        instrument, from ``super().__init__()`` — so it must be a plain ``def`` (it may
+        block). Return the id of the state to start in (``"on"``), or ``None`` for the
+        initial state. A resumed machine starts in that state **without** running its
+        entry callbacks: the hardware is already there. If it raises, or returns an
+        unknown state, the machine starts in its initial state and the error is logged.
+
+        The default returns ``None``: the machine starts in its initial state and runs its
+        entry callbacks, as on a first start. Not called outside a runtime.
+        """
+        return None
+
+    def fsm_shutdown(self) -> Any:
+        """Override to leave the hardware in a safe state when the process stops normally
+        (Ctrl+C, ``SIGTERM``, closing the tree).
+
+        Called once, after the machine stopped taking commands, its running command was
+        interrupted and its polling stopped; a plain ``def`` runs in the worker thread, an
+        ``async def`` on the event loop. It does not change the state (nobody would see
+        it): call the driver directly. The runtime waits for it up to its
+        ``shutdown_timeout`` (10 s by default). Not called after a crash, nor outside a
+        runtime. The default does nothing.
+        """
+        return None
 
     # -- public helpers -------------------------------------------------------------------
 
@@ -480,6 +515,37 @@ _INTERRUPT: contextvars.ContextVar[threading.Event | None] = contextvars.Context
 def set_interrupt_token(token: threading.Event | None) -> None:
     """Bind the interrupt flag read by ``fsm_interrupted``/``fsm_sleep`` in this context."""
     _INTERRUPT.set(token)
+
+
+def _resume_model(machine: DistributedStateMachine, host: MachineHost, field: str) -> Any:
+    """Ask ``machine.fsm_resume()`` where to start; a python-statemachine model already in
+    that state (the library then skips the initial entry), or ``None``."""
+    cls = type(machine)
+    hook = cls.fsm_resume
+    if hook is DistributedStateMachine.fsm_resume:
+        return None
+    if inspect.iscoroutinefunction(hook):
+        raise TypeError(f"{cls.__name__}.fsm_resume() must be a plain def (it runs in __init__)")
+    try:
+        state_id = machine.fsm_resume()
+    except Exception as err:
+        host.log("error", f"fsm_resume() failed ({type(err).__name__}: {err}); initial state")
+        return None
+    if state_id is None:
+        return None
+    state = next((s for s in cls.states_map.values() if s.id == state_id), None)
+    if state is None or state.parent is not None or not state.is_atomic:
+        host.log(
+            "error",
+            f"fsm_resume() returned {state_id!r}, not a top-level atomic state; initial state",
+        )
+        return None
+    from statemachine.model import Model
+
+    model = Model()  # type: ignore[no-untyped-call]
+    setattr(model, field, state.value)
+    host.resumed = True
+    return model
 
 
 def hosting(host: MachineHost, name: str) -> contextvars.Token[_Hosting | None]:

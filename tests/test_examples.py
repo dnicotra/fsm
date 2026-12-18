@@ -44,6 +44,8 @@ EXAMPLES = {
         "output on: 12.0 V, 1.5 A",
         "state offline | voltage: error - OSError: write failed: device disconnected",
         "link back -> state off",
+        "after a crash and a restart -> state on (resumed from OUTP?)",
+        "stopped normally -> output off",
     ],
     "daq/daq_machine.py": [
         "ready",
