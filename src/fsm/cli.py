@@ -58,6 +58,14 @@ def run(
         int | None, typer.Option("--local-port", help="Local expert UI port (127.0.0.1 only).")
     ] = None,
     ui_host: Annotated[str, typer.Option("--ui-host", help="Overview bind address.")] = "0.0.0.0",
+    ui_origin: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--ui-origin",
+            help="Extra origin allowed to use the overview, e.g. a reverse proxy's "
+            "https://lab.example.org (repeatable).",
+        ),
+    ] = None,
     panels: Annotated[
         Path | None, typer.Option("--panels", help="Directory of HTML panels.")
     ] = None,
@@ -94,6 +102,7 @@ def run(
             local_port or ui_port + 1,
             panels,
             prometheus,
+            ui_origin or [],
         )
     )
 
@@ -109,6 +118,7 @@ async def _run(
     local_port: int,
     panels: Path | None,
     prometheus: int | None = None,
+    ui_origins: list[str] | None = None,
 ) -> None:
     from .runtime import DomainRuntime
     from .transport import make_transport
@@ -130,7 +140,9 @@ async def _run(
     if ui:
         from .ui.app import serve_ui
 
-        ui_servers = await serve_ui(runtime, ui_host, ui_port, local_port, panels)
+        ui_servers = await serve_ui(
+            runtime, ui_host, ui_port, local_port, panels, allowed_origins=ui_origins or ()
+        )
         host, port = ui_servers.overview_address
         print(
             f"fsm: UI on http://{host}:{port}/ "

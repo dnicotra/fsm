@@ -117,6 +117,26 @@ The browser's WebSocket to the runtime failed — the dot in the top-right corne
 Check that the page is served by a running `fsm run --ui` and that nothing (a proxy) blocks
 WebSockets.
 
+## `403 forbidden: cross-site request`
+
+The UI refused a WebSocket or a post whose `Origin` is not the address the UI is served
+at. If it came from a page you trust, the page is reached through another name: a reverse
+proxy that rewrites `Host`, typically. Allow the public origin with
+`--ui-origin https://lab.example.org`, or keep the `Host` header in the proxy. See
+[Deployment](deployment.md#security).
+
+## `403 forbidden: the local view only answers to 127.0.0.1 / localhost`
+
+The local view was opened through a host name other than `127.0.0.1`, `localhost` or
+`[::1]` — a name in `/etc/hosts`, say. Use one of those three (through an SSH tunnel from
+another PC: `ssh -L 8081:127.0.0.1:8081 daq-pc`, then `http://localhost:8081/local`).
+
+## `403 forbidden: missing or wrong CSRF token`
+
+A post to the local view did not carry the token of its page: a page cached from before
+the process restarted (reload it), or a script posting to `/local/action` (use
+`fsm` commands or the Python API instead).
+
 ## "event loop lag" warnings
 
 With `--debug`, fsm warns when its event loop is blocked for more than 100 ms. Something

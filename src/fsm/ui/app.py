@@ -12,6 +12,9 @@ Two apps share one :class:`UIBridge`:
 
 The browser never talks to the bus: it talks JSON over ``/ws`` to the bridge, which
 subscribes to exactly the machines the open page displays.
+
+Both apps refuse cross-site requests (:mod:`fsm.ui.security`, decision D18), so that a web
+page from elsewhere, open in a browser on a lab PC, cannot drive the machines.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import logging
 import re
 import socket
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,6 +44,7 @@ from ..proxies import DEAD, UNKNOWN, Directory, MachineHandle, RemoteMachine
 from ..runtime import short_repr
 from .diagram import render_svg
 from .panels import load_html_panels
+from .security import OriginGuard, new_token
 
 if TYPE_CHECKING:
     from ..ownership import Ownership
@@ -356,15 +361,28 @@ class UIBridge:
 # -- apps -------------------------------------------------------------------------------------
 
 
-def create_app(bridge: UIBridge, *, local: bool) -> FastAPI:
-    """Build the overview app (``local=False``) or the local expert app."""
+def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] = ()) -> FastAPI:
+    """Build the overview app (``local=False``) or the local expert app.
+
+    Both refuse cross-site requests (:class:`~fsm.ui.security.OriginGuard`). The local app
+    also answers only to loopback host names and requires its CSRF token on posts.
+    ``allowed_origins`` are extra origins the overview accepts, such as a reverse proxy's
+    public ``https://lab.example.org``.
+    """
     app = FastAPI(title=bridge.title, docs_url=None, redoc_url=None, openapi_url=None)
+    token = new_token() if local else None
+    app.add_middleware(
+        OriginGuard,
+        loopback_only=local,
+        token=token,
+        allowed_origins=() if local else allowed_origins,
+    )
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
     def page(request: Request, template: str, **ctx: Any) -> HTMLResponse:
         return templates.TemplateResponse(
-            request, template, {"title": bridge.title, "local": local, **ctx}
+            request, template, {"title": bridge.title, "local": local, "token": token, **ctx}
         )
 
     def remote_or_404(name: str) -> RemoteMachine:
@@ -639,9 +657,14 @@ async def serve_ui(
     panels: str | Path | None = None,
     *,
     title: str | None = None,
+    allowed_origins: Sequence[str] = (),
 ) -> UIServers:
     """Start the overview (on ``host:port``) and local (on ``127.0.0.1:local_port``) UIs
-    for a running runtime."""
+    for a running runtime.
+
+    ``allowed_origins``: origins, besides the overview's own address, whose pages may use
+    the overview (a reverse proxy's public origin, e.g. ``https://lab.example.org``).
+    """
     bridge = UIBridge(
         runtime.directory,
         runtime.ownership,
@@ -656,7 +679,7 @@ async def serve_ui(
             uvicorn.Config(app, host=bind, port=p, log_level="warning", lifespan="off", ws="auto")
         )
 
-    overview = server(create_app(bridge, local=False), host, port)
+    overview = server(create_app(bridge, local=False, allowed_origins=allowed_origins), host, port)
     local = server(create_app(bridge, local=True), "127.0.0.1", local_port)
     loop = asyncio.get_running_loop()
     tasks = [loop.create_task(overview.serve()), loop.create_task(local.serve())]

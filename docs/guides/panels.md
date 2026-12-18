@@ -162,3 +162,8 @@ Every expert action is logged.
     The UI has no login. The overview listens on all interfaces (change with `--ui-host`);
     keep it on the lab network. The local view is only reachable from the PC itself — use an
     SSH tunnel (`ssh -L 8081:127.0.0.1:8081 daq-pc`) to reach it remotely.
+
+    Pages from other sites open in the same browser cannot use either view: both refuse
+    cross-site WebSockets and posts, and the local view also requires its own CSRF token
+    and answers only to `127.0.0.1`/`localhost`. Behind a reverse proxy, allow the proxy's
+    public origin with `--ui-origin` (see [Deployment](deployment.md#security)).

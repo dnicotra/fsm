@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import socket
 from collections.abc import AsyncIterator
@@ -213,6 +214,10 @@ async def test_local_expert_actions(ui: UIServers) -> None:
     async with httpx.AsyncClient(base_url=base(ui, local=True)) as http:
         page = (await http.get("/local")).text
         assert "PSU::PowerSupply" in page and "force-take ownership" in page
+        # what htmx does on the page: send the page's CSRF token with every post
+        token = re.search(r'"X-FSM-Token": "([^"]+)"', page)
+        assert token is not None
+        http.headers["X-FSM-Token"] = token.group(1)
         r = await http.post(
             "/local/action",
             data={"machine": "PSU::PowerSupply", "action": "force_state", "state": "fault"},
@@ -301,5 +306,26 @@ async def test_browser_buttons_and_inputs(ui: UIServers) -> None:
             )
             assert await page.locator("sm-include sm-state").count() == 4
             assert errors == []
+        finally:
+            await browser.close()
+
+
+async def test_browser_local_view_actions(ui: UIServers) -> None:
+    """The local page's forms send its CSRF token (htmx ``hx-headers``) and its panels'
+    WebSocket is same-origin: the cross-site protection lets the page itself through."""
+    pw = pytest.importorskip("playwright.async_api")
+    async with pw.async_playwright() as p:
+        browser = await launch_browser(p)
+        page = await browser.new_page()
+        try:
+            await page.goto(base(ui, local=True) + "/local")
+            section = page.locator('section[data-machine="PSU::PowerSupply"]')
+            await section.locator("select[name=state]").select_option("fault")
+            await section.locator('button:has-text("force state")').click()
+            await page.locator("#flash .flash.ok").wait_for(timeout=5000)
+            assert "forced to fault" in await page.locator("#flash").inner_text()
+            badge = page.locator("sm-machine[machine='PSU::PowerSupply'] sm-state").first
+            await badge.wait_for(timeout=5000)
+            assert "fault" in await badge.inner_text()
         finally:
             await browser.close()

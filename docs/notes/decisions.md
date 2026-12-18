@@ -119,6 +119,23 @@ distribution, the import package (`import fsm`), the command (`fsm run ...`), th
 (`fsm.<domain>...` subjects, the `fsm_owners` KV bucket) all use it. The `<sm-*>` HTML
 elements keep the spec's names.
 
+## D16 — large parameter values
+
+A value must fit in one bus message (NATS `max_payload`, 1 MiB by default); the in-memory bus
+enforces the same limit so that local runs fail like distributed ones. Owner side, a value
+too large is published as quality `error` (once) instead of being dropped by the transport;
+snapshots are fitted under the limit and omit the largest values, which proxies then fetch
+one by one — a machine's *state* can always be synchronised, and size is never mistaken for
+death. Command replies too large drop their `result`.
+
+Moving O(size) work to a thread is not enough in CPython: `pydantic` validation, `msgpack`
+encoding, list comparison, freeing a big list and full GC passes all hold the GIL. Above
+64 KB the runtime therefore validates and encodes `list[...]` values in chunks (the
+interpreter switches threads between chunks), compares encoded bytes, and keeps only the
+encoded form (bytes are not tracked by the GC and free instantly). Measured worst event-loop
+stall while polling a 1000 × 1000 matrix: 152 ms → 30 ms (reader returning lists),
+235 ms → 15 ms (reader returning a numpy array).
+
 ## D17 — commands are interruptible
 
 Before, a machine ran one job at a time and a command's callbacks ran to completion: while
@@ -148,6 +165,11 @@ the action runs:
   finish), setting writes and control actions run to completion; interrupting events wait
   for them.
 
+Rules interrupt only while a user callback runs, as tracked by the wrappers the runtime
+installs on callbacks found by name. Callbacks attached as callables (`@event.on`
+decorators) are left as the library calls them (D7), so rules do not interrupt them;
+interrupting events and `abort` do.
+
 Interruption is `Task.cancel()`: an `async` callback gets `CancelledError` at its next
 `await`. With python-statemachine's atomic configuration updates (`StateMachine` default) a
 cancelled transition leaves the machine either in its source state (cut in `before`/`exit`/
@@ -167,19 +189,28 @@ callback was between two sleeps would have waited for the whole callback, freezi
 parameter for the rest of the ramp. It is a daemon thread, so a driver call that never
 returns does not keep the process alive.
 
-## D16 — large parameter values
+## D18 — cross-site protection of the UI
 
-A value must fit in one bus message (NATS `max_payload`, 1 MiB by default); the in-memory bus
-enforces the same limit so that local runs fail like distributed ones. Owner side, a value
-too large is published as quality `error` (once) instead of being dropped by the transport;
-snapshots are fitted under the limit and omit the largest values, which proxies then fetch
-one by one — a machine's *state* can always be synchronised, and size is never mistaken for
-death. Command replies too large drop their `result`.
+There is no authentication (D11): the overview trusts everyone who can reach it, the local
+expert view everyone on its PC. But a browser on that PC also runs pages from anywhere, and
+three standard attacks let such a page drive the machines: a cross-site **form post** to
+`/local/action` (browsers send those without asking), a cross-site **WebSocket** to `/ws`
+of either app (WebSockets are not bound by the same-origin policy), and **DNS rebinding**
+(a page re-points its own host name at `127.0.0.1`, so its requests count as same-origin).
+All three worked: a form on another site could force a state through the local view.
 
-Moving O(size) work to a thread is not enough in CPython: `pydantic` validation, `msgpack`
-encoding, list comparison, freeing a big list and full GC passes all hold the GIL. Above
-64 KB the runtime therefore validates and encodes `list[...]` values in chunks (the
-interpreter switches threads between chunks), compares encoded bytes, and keeps only the
-encoded form (bytes are not tracked by the GC and free instantly). Measured worst event-loop
-stall while polling a 1000 × 1000 matrix: 152 ms → 30 ms (reader returning lists),
-235 ms → 15 ms (reader returning a numpy array).
+Both apps now sit behind an ASGI middleware (`fsm/ui/security.py`) that refuses with 403:
+
+- WebSocket handshakes and state-changing requests whose `Origin` names another site than
+  their `Host`, unless listed with `--ui-origin` (a reverse proxy's public origin). A
+  request without `Origin` passes: browsers always send one on WebSocket handshakes and
+  cross-site posts, so its absence means a program (the CLI, a script), which needs no
+  protection from web pages;
+- on the local app, requests whose `Host` is not `127.0.0.1`, `localhost` or `::1`
+  (rebinding);
+- on the local app, posts without its CSRF token. The token is random per process; the
+  local pages carry it in `hx-headers` and htmx sends it with every request.
+
+Not covered: anyone who can reach the overview over the network can still operate the lab
+under any user name, and the overview does not check its `Host` (a rebinding page could
+read it). That is the missing authentication, a separate decision.

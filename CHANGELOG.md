@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Security:** web pages from other sites, open in a browser on a lab PC, could drive the
+  machines: a cross-site form post to the local expert view could force a state, and any
+  site could open the UI's WebSocket and send commands (cross-site request forgery,
+  WebSocket hijacking, DNS rebinding). Both UI apps now refuse cross-site WebSocket
+  handshakes and posts; the local view also requires a per-process CSRF token and answers
+  only to loopback names (decision D18). New `fsm run --ui-origin` for reverse proxies.
+
 - **Commands are interruptible** (decision D17). A long command no longer freezes its
   machine: state publication stays current, rules are evaluated while its callbacks run,
   and an automatic transition that becomes enabled interrupts it (opt out with
@@ -20,6 +27,9 @@
   used to show the state before the command until the callbacks were done).
 - Fixed: `a.to(x).when(p) | b.to(x).when(q)` silently registered no rule at all; each part
   now keeps its own rule.
+- Fixed: callbacks attached with a decorator (`@go.on`) failed in hosted machines with
+  "missing 1 required positional argument: 'self'". They run again, as decision D7 says:
+  not offloaded to the worker thread (sync ones run on the event loop).
 
 - Documentation site (mkdocs-material, published to GitHub Pages by `docs.yml`): a
   four-step tutorial, concepts, ten guides, an examples gallery, reference pages (CLI,

@@ -28,6 +28,7 @@ $ fsm run FILE [--domain D]... [--bus URL] [--ui] [--config deploy.yaml] [option
 | `--ui` | off | serve the web UI |
 | `--ui-port` | `8080` | overview port |
 | `--ui-host` | `0.0.0.0` | overview bind address |
+| `--ui-origin` | | extra origin allowed to use the overview, e.g. a reverse proxy's `https://lab.example.org` (repeatable); pages from any other site are refused |
 | `--local-port` | ui-port + 1 | local expert view port (always on 127.0.0.1) |
 | `--panels` | `panels/` next to FILE | directory of HTML panels |
 | `--prometheus` | | serve Prometheus metrics on this port |

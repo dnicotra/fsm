@@ -158,5 +158,23 @@ fsm versions are not guaranteed to be compatible: upgrade every PC together.
 
 There is no authentication. Keep the NATS server and the UI on the lab network (NATS
 supports TLS and accounts if you need them — `--bus tls://...`), and treat ownership as a
-guard against accidents, not against malice. The local expert view only listens on
-`127.0.0.1`; reach it through an SSH tunnel.
+guard against accidents, not against malice: anyone who can reach the overview can operate
+the lab, under any user name. The local expert view only listens on `127.0.0.1`; reach it
+through an SSH tunnel.
+
+What the UI does protect against is **other web pages**. A browser on a lab PC also opens
+sites from anywhere, and without protection such a page could send commands to
+`ws://127.0.0.1:8081/ws` or post forms to the local view. Both views refuse requests whose
+`Origin` is another site (HTTP 403, logged as "UI refused ..."); the local view also
+answers only to `127.0.0.1`, `localhost` and `::1`, which defeats DNS rebinding, and
+requires the CSRF token its own pages carry.
+
+Behind a **reverse proxy** (TLS, a nicer name) that rewrites the `Host` header, the
+browser's `Origin` (`https://lab.example.org`) no longer matches what fsm sees. Allow it:
+
+```console
+$ fsm run lab.py --ui --ui-host 127.0.0.1 --ui-origin https://lab.example.org
+```
+
+or keep the original `Host` in the proxy (nginx: `proxy_set_header Host $host;`, plus the
+WebSocket `Upgrade`/`Connection` headers).
