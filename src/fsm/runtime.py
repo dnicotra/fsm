@@ -182,6 +182,8 @@ class MachineHost:
         self._eval_pending = False
         self._flush_pending = False
         self._callback_depth = 0
+        self._immediate: set[asyncio.Task[None]] = set()
+        self._immediate_lock = asyncio.Lock()  # immediate writes stay in arrival order
         self.rules_halted = False
         self._transitions: list[_Transition] = []
         self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
@@ -292,7 +294,7 @@ class MachineHost:
             with contextlib.suppress(TransportError):
                 await sub.unsubscribe()
         self._subs.clear()
-        tasks = self._tasks + list(self._poll_tasks.values())
+        tasks = self._tasks + list(self._poll_tasks.values()) + list(self._immediate)
         if self._action is not None and self._action.task is not None:
             self._action.token.set()
             tasks.append(self._action.task)
@@ -615,10 +617,36 @@ class MachineHost:
             return cmd.event == "abort"
         return cmd.kind == "event" and cmd.event in self.cls.fsm_interrupting
 
+    def _is_immediate(self, cmd: CommandMsg) -> bool:
+        if cmd.kind != "set":
+            return False
+        param = self.cls.fsm_params.get(str(cmd.kwargs.get("param", "")))
+        return isinstance(param, Setting) and param.immediate
+
     def _enqueue(self, cmd: CommandMsg, future: asyncio.Future[CommandReply]) -> None:
         job = _Job(cmd, future)
+        if self._is_immediate(cmd):
+            task = asyncio.get_running_loop().create_task(
+                self._run_immediate(job), name=f"fsm-set-{self.name}"
+            )
+            self._immediate.add(task)
+            task.add_done_callback(self._immediate.discard)
+            return
         (self._urgent if self._is_urgent(cmd) else self._commands).append(job)
         self._wake.set()
+
+    async def _run_immediate(self, job: _Job) -> None:
+        """A write of an ``immediate`` setting: not in line with the commands, never an
+        interruption. Same checks as any write (manual mode, ownership, validation
+        against the current state); ``write_x`` goes through the worker thread, so it
+        never overlaps the running command's own driver calls."""
+        async with self._immediate_lock:
+            try:
+                reply = await self._run_command(job.cmd)
+            except asyncio.CancelledError:
+                self._reply(job, self._error_reply(job.cmd, "MachineDead", f"{self.name} stopped"))
+                raise
+        self._reply(job, reply)
 
     def request_evaluate(self) -> None:
         """Ask for a rule evaluation (coalesced)."""
@@ -634,6 +662,7 @@ class MachineHost:
         """Whether the machine runs an action or has work waiting (used by ``settle``)."""
         return bool(
             self._action is not None
+            or self._immediate
             or self._commands
             or self._urgent
             or self._eval_pending

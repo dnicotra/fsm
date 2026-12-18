@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Immediate settings** (decision D22): `Setting(..., immediate=True)` is written at once
+  even while a command runs (a ramp rate, a setpoint during a cool-down), still validated
+  against the current state and written through the worker thread; other settings keep
+  waiting for the running command.
+
 - **Windows:** CI runs the in-process tests on Windows (Python 3.13). Fixed: on Windows, CLI
   output that is piped or redirected (`fsm tree > tree.txt`) uses the ANSI code page and
   crashed with `UnicodeEncodeError` on the tree's box-drawing lines and on units such as

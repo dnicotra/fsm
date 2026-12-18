@@ -43,6 +43,8 @@ class ParamMeta(BaseModel):
     choices: list[Any] | None = None
     allowed_in: list[str] | None = None
     every: float | None = None
+    immediate: bool = False
+    """A setting written at once, without waiting for a running command."""
 
 
 class MachineMeta(BaseModel):

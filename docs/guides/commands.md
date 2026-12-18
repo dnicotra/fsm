@@ -18,7 +18,7 @@ While a command's callbacks run:
 | **rules** | keep being evaluated; one that becomes enabled **interrupts** the command, then fires |
 | **events marked `.interrupts()`** | interrupt the command, if they are allowed in the current state |
 | **`abort`** | interrupts the command and drops the commands waiting behind it |
-| **other commands and setting writes** | wait in line |
+| **other commands and setting writes** | wait in line, except writes of [`immediate` settings](parameters.md#adjusting-a-setting-while-a-command-runs), which are made at once |
 
 Rule-fired transitions, setting writes and control actions are never interrupted.
 

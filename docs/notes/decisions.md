@@ -280,3 +280,21 @@ What follows from it:
   re-published), which the docs say.
 - The docs state the role plainly (rules guide, "Interlocks and safety") with a test for
   each hazard: what happens if fsm freezes for ten seconds at the worst moment?
+
+## D22 — immediate settings
+
+Setting writes are commands: they wait for the running command (D17), so a ramp rate or a
+cool-down setpoint could not be adjusted while the ramp or the cool-down ran. Making every
+write immediate would be wrong by default: callbacks often read a setting once, at the
+start, so a change during the command would be half-applied or silently ignored, and
+`allowed_in` would be checked mid-command. So it is opt-in, per setting:
+`Setting(..., immediate=True)`.
+
+An immediate write bypasses the scheduler: it runs as its own task, under a per-machine
+lock that keeps immediate writes in arrival order, through the same `_run_command` as any
+write (manual mode, ownership, `validate()` against the current configuration, `write_x`
+through `_call`). `write_x` therefore goes through the worker thread like every driver
+call: with an `async` callback it runs between the callback's awaits, with a blocking one
+inside its next `fsm_sleep()` (D17's yield point), and with a blocking callback that does
+not cooperate only when that returns. It interrupts nothing. `ParamMeta.immediate` tells
+UIs and the CLI.
