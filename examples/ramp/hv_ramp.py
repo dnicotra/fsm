@@ -76,9 +76,7 @@ class HVSupply(DistributedStateMachine, domain="HV", name="supply"):
     # Protects the electrode. Rules interrupt commands by default: a trip during the ramp
     # stops it at once. `unreliable()` makes it fail safe: it also trips when the current
     # cannot be read (a comparison alone is unknown then, and would not fire).
-    trip = (ramping.to(tripped) | on.to(tripped)).when(
-        current.above(100) | current.unreliable()
-    )
+    trip = (ramping.to(tripped) | on.to(tripped)).when(current.above(100) | current.unreliable())
 
     def __init__(self, step: float = 50.0, dwell: float = 0.1) -> None:
         self.hw = SimulatedSupply()

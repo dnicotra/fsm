@@ -171,7 +171,8 @@ To build the documentation locally: `uv run --only-group docs mkdocs serve`.
 
 ```console
 $ uv sync --all-extras --group dev      # or: pip install -e ".[all]" pytest pytest-asyncio ...
-$ uv run pytest -n auto --dist worksteal  # in parallel; NATS tests need nats-server on PATH
+$ uv run pytest -n auto --dist worksteal  # in parallel (--slow adds the chaos test);
+                                          # NATS tests need nats-server on PATH
                                           # (or NATS_SERVER_BIN)
 $ uv run ruff check src tests examples && uv run mypy
 ```

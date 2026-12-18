@@ -27,6 +27,26 @@ if str(LAB_DIR) not in sys.path:
     sys.path.insert(0, str(LAB_DIR))
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--slow",
+        action="store_true",
+        help="also run the tests marked slow (the chaos test); CI does",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip tests marked ``slow`` unless ``--slow`` is given or their file is named on the
+    command line (``pytest tests/test_chaos.py`` still runs it)."""
+    if config.getoption("--slow"):
+        return
+    named = {Path(arg.split("::", 1)[0]).resolve() for arg in config.args}
+    skip = pytest.mark.skip(reason="slow: run with --slow, or name its file")
+    for item in items:
+        if "slow" in item.keywords and item.path.resolve() not in named:
+            item.add_marker(skip)
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Tests: the chaos test (marked `slow`) runs only with `--slow` or when its file is named,
+  so a local run takes ~30 s instead of ~42 s. CI runs the in-process tests on Python 3.11
+  and 3.12 (~20 s) and everything, with `--slow`, on 3.13; only that job installs
+  nats-server and the browser.
+
 - **`param.unreliable()`** (decision D21): a predicate that is true when a reading cannot
   be trusted (its reader failed, its machine is DEAD), so that protective rules fail safe:
   `trip = on.to(fault).when(current.above(2.0) | current.unreliable())`. A comparison alone

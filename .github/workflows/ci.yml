@@ -22,17 +22,25 @@ jobs:
         run: uv run mypy
 
   test:
+    # Every Python version runs the in-process tests; one runs everything else too (NATS,
+    # the browser, the chaos test), which is where most of the time goes.
+    name: test (${{ matrix.python-version }}${{ matrix.full && ', full' || '' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12"]
+        full: [false]
+        include:
+          - python-version: "3.13"
+            full: true
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install nats-server
+        if: matrix.full
         run: |
           curl -sSL -o /tmp/nats.tgz \
             https://github.com/nats-io/nats-server/releases/download/${NATS_VERSION}/nats-server-${NATS_VERSION}-linux-amd64.tar.gz
@@ -40,9 +48,14 @@ jobs:
           echo "NATS_SERVER_BIN=/tmp/nats-server-${NATS_VERSION}-linux-amd64/nats-server" >> "$GITHUB_ENV"
       - run: uv sync --all-extras --group dev
       - name: Install the Playwright browser
+        if: matrix.full
         run: uv run playwright install --with-deps chromium
-      - name: pytest
+      - name: pytest (in-process)
+        if: ${{ !matrix.full }}
+        # parallel: the tests mostly wait on timers, so workers overlap well
+        run: uv run pytest -q --timeout 300 -n auto --dist worksteal -m "not nats"
+      - name: pytest (everything, with the chaos test)
+        if: matrix.full
         env:
           FSM_CHAOS_SECONDS: "20"
-        # parallel: the tests mostly wait on timers, so workers overlap well (~3x faster)
-        run: uv run pytest -q --timeout 300 -n auto --dist worksteal
+        run: uv run pytest -q --timeout 300 -n auto --dist worksteal --slow

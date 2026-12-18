@@ -111,17 +111,23 @@ one runs both in-process and distributed.
 ## This project's own tests
 
 ```console
-$ uv run pytest -n auto --dist worksteal   # everything, in parallel (pytest-xdist)
-$ uv run pytest -m "not nats"              # in-process only; NATS tests also skip
-                                           # by themselves without nats-server
-$ uv run pytest tests/test_interrupt.py    # one file while you work on it
-$ FSM_CHAOS_SECONDS=120 uv run pytest tests/test_chaos.py
+$ uv run pytest -n auto --dist worksteal          # in parallel (pytest-xdist), ~30 s
+$ uv run pytest -n auto --dist worksteal --slow   # and the chaos test, like CI, ~45 s
+$ uv run pytest -m "not nats"                     # in-process only; NATS tests also skip
+                                                  # by themselves without nats-server
+$ uv run pytest tests/test_interrupt.py           # one file while you work on it
+$ FSM_CHAOS_SECONDS=120 uv run pytest tests/test_chaos.py   # a named file always runs
 ```
 
-Most tests wait on timers (heartbeats, polls, ramps) rather than compute, so running them in
-parallel helps more than the number of cores suggests: about 2 minutes serially, 40 s with
-four workers. `--dist worksteal` keeps the long tests (the chaos test, the CLI test) from
-piling up on one worker. The floor is the chaos test (15 s by default, 20 s in CI).
+Tests marked `slow` — the chaos test — are skipped unless you pass `--slow` or name their
+file. Most tests wait on timers (heartbeats, polls, ramps) rather than compute, so running
+them in parallel helps more than the number of cores suggests: about 2 minutes serially,
+30 s with four workers. `--dist worksteal` keeps the long tests (the CLI test, the
+examples) from piling up on one worker.
+
+CI runs the in-process tests on every supported Python version, and everything — NATS, the
+browser, the chaos test (`--slow`, 20 s) — on the newest one, where most of the time
+goes.
 
 The chaos test runs the lab across three processes while killing, restarting and
 disconnecting them at random, and checks that dead machines show DEAD in time, that every
