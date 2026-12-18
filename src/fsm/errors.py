@@ -10,6 +10,7 @@ from __future__ import annotations
 from statemachine.exceptions import TransitionNotAllowed
 
 __all__ = [
+    "CommandInterrupted",
     "CommandRejected",
     "CommandTimeout",
     "DistError",
@@ -73,6 +74,14 @@ class MachineDead(DistError):
 
 class UnknownMachine(DistError, KeyError):
     """No machine with that name is known."""
+
+
+class CommandInterrupted(DistError):
+    """The command started, but its callbacks were cut short: an automatic transition
+    became enabled, an interrupting event arrived, or someone sent ``abort``. The machine
+    is in the state the reply (or the proxy) shows; side effects of the callbacks that
+    already ran are not undone. Also raised by :meth:`DistributedStateMachine.fsm_sleep`
+    inside an interrupted blocking callback."""
 
 
 class CommandRejected(DistError):

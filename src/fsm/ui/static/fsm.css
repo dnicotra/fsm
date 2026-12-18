@@ -51,6 +51,8 @@ sm-value.q-stale .sm-v { color: var(--dead); font-style: italic; }
 button { cursor: pointer; border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; padding: 3px 10px; }
 button:disabled { opacity: .45; cursor: default; }
 button.sm-event { background: #eff6ff; border-color: #93c5fd; }
+button.sm-event.sm-interrupting { background: #fef2f2; border-color: #f87171; font-weight: 600; }
+button.sm-abort { background: #fff7ed; border-color: #fb923c; margin-left: auto; }
 button.danger { border-color: #fca5a5; background: #fef2f2; }
 .sm-error input { border-color: var(--err); }
 .sm-err { color: var(--err); font-size: 12px; margin-left: 6px; }

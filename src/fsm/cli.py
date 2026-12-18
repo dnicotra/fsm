@@ -314,6 +314,24 @@ def send(
 
 
 @app.command()
+def abort(
+    machine: Annotated[str, typer.Argument(help="DOMAIN::Name")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+    timeout: TimeoutOpt = 5.0,
+) -> None:
+    """Interrupt the command MACHINE is running and drop the ones waiting behind it."""
+
+    async def fn(tree: Any) -> None:
+        handle = await tree.get(machine)
+        interrupted = await handle.abort(timeout=timeout)
+        typer.echo(f"{machine}: {'interrupted' if interrupted else 'nothing to interrupt'}")
+        typer.echo(handle.state)
+
+    _client(bus, user, fn)
+
+
+@app.command()
 def get(
     target: Annotated[str, typer.Argument(help="DOMAIN::Name or DOMAIN::Name.param")],
     bus: BusOpt = DEFAULT_BUS,

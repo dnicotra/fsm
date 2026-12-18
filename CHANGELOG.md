@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Commands are interruptible** (decision D17). A long command no longer freezes its
+  machine: state publication stays current, rules are evaluated while its callbacks run,
+  and an automatic transition that becomes enabled interrupts it (opt out with
+  `.when(p, interrupt=False)`). Events marked `.interrupts()` (e.g. `stop`) interrupt the
+  running command instead of waiting in line; `handle.abort()` / `fsm abort` / the UI's
+  abort button interrupt it and drop the waiting commands. Interrupted senders get the
+  new `CommandInterrupted`. Rule-fired transitions, setting writes and control actions are
+  never interrupted. Blocking callbacks cooperate through `self.fsm_sleep()` (which also
+  lets the machine's readings through while it waits) and `self.fsm_interrupted`.
+- Fixed: `a.to(x).when(p) | b.to(x).when(q)` silently registered no rule at all; each part
+  now keeps its own rule.
+
 - Documentation site (mkdocs-material, published to GitHub Pages by `docs.yml`): a
   four-step tutorial, concepts, ten guides, an examples gallery, reference pages (CLI,
   configuration, generated Python API, wire protocol), UI screenshots and diagrams.

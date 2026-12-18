@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from .errors import (
+    CommandInterrupted,
     CommandRejected,
     CommandTimeout,
     MachineDead,
@@ -160,6 +161,7 @@ def raise_for_reply(reply: CommandReply, cmd: CommandMsg) -> None:
         "SettingRejected": SettingRejected,
         "RuleLoopError": RuleLoopError,
         "CommandRejected": CommandRejected,
+        "CommandInterrupted": CommandInterrupted,
         "MachineDead": MachineDead,
     }
     cls = mapping.get(etype)
@@ -865,6 +867,13 @@ class _CommandingProxy(_BaseProxy):
         reply = await self._remote.command(self._command_msg("control", action, kwargs), timeout)
         return reply.result
 
+    async def abort(self, timeout: float = DEFAULT_TIMEOUT) -> bool:
+        """Interrupt the command the machine is running and drop the commands waiting
+        behind it (their senders get :class:`~fsm.errors.CommandInterrupted`). Does not
+        wait in line. Returns whether a running command was interrupted. Automatic
+        transitions, setting writes and control actions are never interrupted."""
+        return bool(await self.control("abort", timeout=timeout))
+
 
 class ChildProxy(_CommandingProxy):
     """Proxy returned by a :class:`Child` attribute on a hosted machine."""
@@ -905,6 +914,12 @@ class ChildProxy(_CommandingProxy):
             log.info("%s: not sending %r to excluded child %s", self._parent, event, self.name)
             return None
         return await super().send(event, timeout=timeout, **kwargs)
+
+    async def abort(self, timeout: float = DEFAULT_TIMEOUT) -> bool:
+        """``abort`` (skipped, returning ``False``, if this child is excluded)."""
+        if self.excluded:
+            return False
+        return await super().abort(timeout=timeout)
 
 
 class ChildrenProxy:

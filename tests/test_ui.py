@@ -269,9 +269,10 @@ async def test_browser_buttons_and_inputs(ui: UIServers) -> None:
         page.on("pageerror", lambda e: errors.append(str(e)))
         try:
             await page.goto(base(ui) + "/m/PSU::PowerSupply")
-            buttons = page.locator("sm-buttons button")
+            buttons = page.locator("sm-buttons button.sm-event")
             await buttons.first.wait_for()
             assert await buttons.all_inner_texts() == ["switch on"]
+            assert await page.locator("sm-buttons button.sm-abort").count() == 1
             await page.click("sm-buttons button[data-event=switch_on]")
             await page.locator("sm-buttons button[data-event=switch_off]").wait_for()
             assert await buttons.all_inner_texts() == ["switch off"]

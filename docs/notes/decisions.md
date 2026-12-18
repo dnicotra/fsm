@@ -33,8 +33,9 @@ transition rejects it, the rule is skipped for that cycle.
 ## D4 — rule cascades and command replies
 
 A command's reply carries the state right after the commanded transition; automatic
-transitions triggered by it run afterwards in the same job (so they still precede the next
-command). A `RuleLoopError` (more than 32 automatic transitions for one trigger) is logged,
+transitions triggered by it run afterwards, before the next command starts. (Since D17 a
+rule can also cut a command's callbacks short; the ordering below still holds once the
+command has ended.) A `RuleLoopError` (more than 32 automatic transitions for one trigger) is logged,
 kept in the host's `rule_errors` (shown in the local UI) and stops the cascade; there is no
 caller to raise it to. The machine then stays in its last state with automatic
 transitions *halted* until the next command arrives: otherwise every following trigger
@@ -117,6 +118,51 @@ distribution, the import package (`import fsm`), the command (`fsm run ...`), th
 (`fsm.*`), the environment variables (`FSM_BUS`, `FSM_USER`, ...) and the internal prefixes
 (`fsm.<domain>...` subjects, the `fsm_owners` KV bucket) all use it. The `<sm-*>` HTML
 elements keep the spec's names.
+
+## D17 — commands are interruptible
+
+Before, a machine ran one job at a time and a command's callbacks ran to completion: while
+`after_start` ramped for 30 s, the machine's rules were not evaluated (a `trip` on
+overcurrent waited 30 s), `stop` waited in line, and the published state still showed the
+state before the command. Now the host runs one **action** at a time (a command, or one
+cascade of automatic transitions) as a separate task, and its scheduler keeps working while
+the action runs:
+
+- **State publication** follows the engine's configuration: a long callback in the target
+  state is published in the target state.
+- **Rules interrupt commands** (by default; `.when(p, interrupt=False)` opts out). While a
+  command's user callback is running, an automatic transition that becomes enabled in the
+  current configuration (guards included) cancels the command, then fires. If the commanded
+  transition had already entered its target, the command **succeeds** (`ok`, with
+  `interrupted` set in the reply): the rule merely took over sooner than D4 would have.
+  Otherwise the caller gets `CommandInterrupted`. Rules only interrupt while a user
+  callback runs, not in the library's bookkeeping between callbacks: a command that is
+  ending is let to end.
+- **Interrupting events** (`stop = (...).interrupts()`) jump the line: sent while a command
+  runs, they interrupt it if they are allowed in the current state (after the usual owner
+  and manual-mode checks), otherwise they wait and run first. The interrupted caller gets
+  `CommandInterrupted`.
+- **`abort`** (a control action; `handle.abort()`, `fsm abort`, the UI's abort button)
+  interrupts the running command and drops the commands waiting behind it.
+- **Protective work is never interrupted**: rule cascades (an `on_trip` ramping down must
+  finish), setting writes and control actions run to completion; interrupting events wait
+  for them.
+
+Interruption is `Task.cancel()`: an `async` callback gets `CancelledError` at its next
+`await`. With python-statemachine's atomic configuration updates (`StateMachine` default) a
+cancelled transition leaves the machine either in its source state (cut in `before`/`exit`/
+`on` callbacks) or in its target state (cut in `enter`/`after`); exit callbacks that already
+ran are not undone. A *blocking* callback in the worker thread cannot be cancelled from
+outside: it should wait with `self.fsm_sleep(s)` (raises `CommandInterrupted` at once) or
+check `self.fsm_interrupted`. While a callback waits in `fsm_sleep()`, the calls queued for
+the worker thread (the machine's own parameter reads above all) run in that thread
+meanwhile, so rules on the machine's own readings keep working during a blocking ramp and
+driver calls still never overlap (D6). A blocking callback that does neither holds the
+thread until it returns: the interruption still takes effect at once on the state machine,
+but the next blocking call waits, and a warning is logged.
+
+Callbacks registered by decorator (`@event.on`) are not tracked as user callbacks: rules do
+not interrupt them, interrupting events and `abort` do.
 
 ## D16 — large parameter values
 

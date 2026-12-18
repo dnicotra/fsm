@@ -92,7 +92,8 @@ await psu.control("reconnect")
 ## Slow, multi-step operations
 
 A callback that sets a voltage, waits for it to settle, then enables the output should not
-sleep in the worker thread (it would hold up polling). Make it `async`:
+`time.sleep()` in the worker thread (it would hold up polling, and could not be
+interrupted). Make it `async`:
 
 ```python
 async def on_switch_on(self) -> None:
@@ -100,6 +101,22 @@ async def on_switch_on(self) -> None:
     await asyncio.sleep(0.1)                      # settle; polling carries on meanwhile
     await self.run_blocking(self.scpi.write, "OUTP 1")
 ```
+
+or keep it blocking and wait with `self.fsm_sleep()`, which lets the machine's readings
+through while it waits and returns early (raising `CommandInterrupted`) when the command is
+[interrupted](rules.md#interrupting-a-command) by a rule, a `stop` or an `abort`:
+
+```python
+def after_ramp_up(self) -> None:
+    for v in range(0, 1001, 50):
+        self.scpi.write(f"VOLT {v}")
+        self.fsm_sleep(0.5)
+```
+
+Put long work where the machine's state says it is happening: in a callback of the
+*transitional* state (`after_ramp_up`, `on_enter_ramping`), not in `on_ramp_up`, which runs
+while the machine is still in its source state — so rules of `ramping`, like a trip, apply
+to it.
 
 For operations that take more than a few seconds (configuring a digitizer, ramping high
 voltage), don't make the command wait at all: model them as **transitional states** ended by
@@ -123,6 +140,8 @@ a rule. See [Rules and interlocks](rules.md#transitional-states).
 - [x] Every constructor argument has a simulator-friendly default.
 - [x] One lock around each request/response.
 - [x] Readers raise on failure (quality `error`) — and a `link` parameter for rules.
-- [x] Slow sequences are `async` with `run_blocking`, or transitional states.
+- [x] Slow sequences are `async` with `run_blocking`, or wait with `fsm_sleep()`, or are
+      transitional states.
+- [x] `stop`/`emergency_off` are marked `.interrupts()`.
 - [x] A `reconnect()` method.
 - [x] Interlocks that protect hardware are also in hardware.

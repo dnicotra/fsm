@@ -387,6 +387,8 @@ class Rule:
     sources: frozenset[str]
     predicate: Predicate
     order: int
+    interrupt: bool = True
+    """Whether the rule interrupts a command whose callbacks are still running."""
 
 
 class RuleEngine:

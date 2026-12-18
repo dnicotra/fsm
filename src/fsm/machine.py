@@ -12,6 +12,8 @@ import asyncio
 import contextvars
 import functools
 import logging
+import threading
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
@@ -28,6 +30,7 @@ from ._compat import (
     label_predicate_guards,
     make_offloaded,
 )
+from .errors import CommandInterrupted
 from .params import Param, param_state
 from .proxies import (
     ChildProxy,
@@ -259,7 +262,6 @@ def publish_param(
         )
     if not changed:
         return False
-    import time
 
     if large:
         st.value, st.packed, st.packed_only = None, packed, True
@@ -318,22 +320,27 @@ class DistributedMeta(StateMachineMetaclass):
             params.update(getattr(base, "fsm_params", {}))
             rels.update(getattr(base, "fsm_relationships", {}))
         rules: list[Rule] = list(getattr(cls, "fsm_rules", []))
+        interrupting: set[str] = set(getattr(cls, "fsm_interrupting", ()))
         order = len(rules)
         for key, value in namespace.items():
             if isinstance(value, Param):
                 params[key] = value
             elif isinstance(value, Relationship):
                 rels[key] = value
-            elif isinstance(value, WhenTransitionList) and value.fsm_when is not None:
-                rules.append(
-                    Rule(
-                        event=key,
-                        sources=frozenset(t.source.id for t in value.transitions),
-                        predicate=value.fsm_when,
-                        order=order,
+            elif isinstance(value, WhenTransitionList):
+                if value.fsm_interrupts:
+                    interrupting.add(key)
+                for part in value.fsm_parts:
+                    rules.append(
+                        Rule(
+                            event=key,
+                            sources=frozenset(t.source.id for t in part.transitions),
+                            predicate=part.predicate,
+                            order=order,
+                            interrupt=part.interrupt,
+                        )
                     )
-                )
-                order += 1
+                    order += 1
         for attr in list(params) + list(rels):
             if attr in namespace and hasattr(StateMachine, attr):
                 raise InvalidDefinition(
@@ -342,6 +349,7 @@ class DistributedMeta(StateMachineMetaclass):
         cls.fsm_params = params
         cls.fsm_relationships = rels
         cls.fsm_rules = rules
+        cls.fsm_interrupting = frozenset(interrupting)
         registry.register(cls)  # type: ignore[arg-type]
 
 
@@ -363,6 +371,8 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     fsm_params: ClassVar[dict[str, Param[Any]]] = {}
     fsm_relationships: ClassVar[dict[str, Relationship]] = {}
     fsm_rules: ClassVar[list[Rule]] = []
+    fsm_interrupting: ClassVar[frozenset[str]] = frozenset()
+    """Events marked ``.interrupts()``."""
 
     def __init_subclass__(
         cls, domain: str | None = None, name: str | None = None, **kwargs: Any
@@ -384,11 +394,12 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         hosting = _HOSTING.get()
         if hosting is not None:
             self.__dict__["_fsm_binding"] = MachineBinding(self, hosting.host, hosting.name)
-            for attr in action_callback_names(type(self)):
+            host = hosting.host
+            for attr in action_callback_names(type(self), include_async=True):
                 if attr in self.__dict__:
                     continue
                 method = getattr(self, attr)
-                self.__dict__[attr] = make_offloaded(method, self.run_blocking)
+                self.__dict__[attr] = make_offloaded(method, host.run_callback)
         else:
             binding(self)
         super().__init__(*args, **kwargs)
@@ -410,6 +421,36 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         """Published form of the current configuration (comma-joined state ids)."""
         return ",".join(s.id for s in self.configuration)
 
+    @property
+    def fsm_interrupted(self) -> bool:
+        """Whether the command whose callback is running has been interrupted.
+
+        A blocking (synchronous) callback runs in the worker thread and cannot be cut
+        short from outside: a long one should check this flag between steps, or wait
+        with :meth:`fsm_sleep`, and return early. Always ``False`` outside a command.
+        """
+        token = _INTERRUPT.get()
+        return token is not None and token.is_set()
+
+    def fsm_sleep(self, seconds: float) -> None:
+        """Sleep in a blocking callback, waking at once if the command is interrupted.
+
+        Raises :class:`~fsm.errors.CommandInterrupted` when interrupted. Use it instead of
+        ``time.sleep`` in long synchronous callbacks (ramps, settling waits) so that an
+        interruption takes effect without waiting for the sleep to end. In ``async``
+        callbacks use ``asyncio.sleep``: they are cancelled directly.
+        """
+        token = _INTERRUPT.get()
+        host = binding(self).host
+        if host is not None and host.on_worker_thread():
+            host.sleep_in_thread(seconds, token)  # serves parameter reads meanwhile
+            return
+        if token is None:
+            time.sleep(seconds)
+            return
+        if token.wait(seconds):
+            raise CommandInterrupted(f"{self.fsm_name}: command interrupted")
+
     async def run_blocking(self, fn: Callable[..., R], *args: Any, **kwargs: Any) -> R:
         """Run blocking ``fn(*args, **kwargs)`` in this machine's worker thread
         (or a default thread when not hosted) without blocking the event loop."""
@@ -428,6 +469,17 @@ def _check_token(value: str, what: str) -> None:
         or not value.isprintable()
     ):
         raise ValueError(f"invalid {what} {value!r}: no dots, spaces, ':', '*', '>' or leading '_'")
+
+
+_INTERRUPT: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "fsm_interrupt", default=None
+)
+"""Interrupt flag of the command being run in this context (task or worker thread)."""
+
+
+def set_interrupt_token(token: threading.Event | None) -> None:
+    """Bind the interrupt flag read by ``fsm_interrupted``/``fsm_sleep`` in this context."""
+    _INTERRUPT.set(token)
 
 
 def hosting(host: MachineHost, name: str) -> contextvars.Token[_Hosting | None]:

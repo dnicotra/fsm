@@ -302,13 +302,7 @@ class Tree:
             while loop.time() < deadline:
                 before = changes
                 busy = any(
-                    not h._queue.empty()
-                    or not h._outbox.empty()
-                    or h._eval_pending
-                    or h._flush_pending
-                    for rt in self.runtimes.values()
-                    if rt.started
-                    for h in rt.hosts.values()
+                    h.busy for rt in self.runtimes.values() if rt.started for h in rt.hosts.values()
                 )
                 await asyncio.sleep(quiet)
                 if not busy and changes == before:

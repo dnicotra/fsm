@@ -53,7 +53,7 @@ HERE = Path(__file__).parent
 FAULT_STATES = {"fault", "error", "tripped", "alarm", "interlock", DEAD}
 """States pinned at the top of the overview (plus DEAD)."""
 
-OVERVIEW_CONTROLS = {"exclude", "include", "manual"}
+OVERVIEW_CONTROLS = {"exclude", "include", "manual", "abort"}
 LOCAL_CONTROLS = OVERVIEW_CONTROLS | {"force_state", "set_poll", "reconnect"}
 
 _PANEL_FOR = re.compile(r"<sm-panel\b[^>]*\bfor=\"([^\"]+)\"", re.IGNORECASE)
@@ -518,7 +518,8 @@ def create_app(bridge: UIBridge, *, local: bool) -> FastAPI:
                     "manual": host.manual,
                     "excluded": sorted(host.excluded),
                     "owner": host.effective_owner(),
-                    "queue": host._queue.qsize(),
+                    "queue": host.pending_commands,
+                    "running": host.running,
                     "reconnect": hasattr(machine, "reconnect"),
                 }
             )

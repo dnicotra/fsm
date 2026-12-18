@@ -86,6 +86,19 @@ running
 Prints the machine's new state. Values are parsed as JSON when possible (`42`, `1.5`,
 `true`, `null`, `{...}`), otherwise taken as text.
 
+## `fsm abort`
+
+```console
+$ fsm abort MACHINE [--as USER]
+$ fsm abort HV::ch00
+HV::ch00: interrupted
+ramping
+```
+
+Interrupts the command the machine is running and drops the commands waiting behind it
+(their senders get `CommandInterrupted`); the machine stays in its current state. Rule-fired
+transitions, setting writes and control actions are never interrupted.
+
 ## `fsm set`
 
 ```console
