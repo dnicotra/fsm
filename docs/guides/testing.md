@@ -125,9 +125,9 @@ them in parallel helps more than the number of cores suggests: about 2 minutes s
 30 s with four workers. `--dist worksteal` keeps the long tests (the CLI test, the
 examples) from piling up on one worker.
 
-CI runs the in-process tests on every supported Python version, and everything — NATS, the
-browser, the chaos test (`--slow`, 20 s) — on the newest one, where most of the time
-goes.
+CI runs the in-process tests on every supported Python version and on Windows, and
+everything — NATS, the browser, the chaos test (`--slow`, 20 s) — on the newest Python on
+Linux, where most of the time goes.
 
 The chaos test runs the lab across three processes while killing, restarting and
 disconnecting them at random, and checks that dead machines show DEAD in time, that every

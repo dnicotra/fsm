@@ -23,9 +23,10 @@ jobs:
 
   test:
     # Every Python version runs the in-process tests; one runs everything else too (NATS,
-    # the browser, the chaos test), which is where most of the time goes.
-    name: test (${{ matrix.python-version }}${{ matrix.full && ', full' || '' }})
-    runs-on: ubuntu-latest
+    # the browser, the chaos test), which is where most of the time goes. Windows (lab PCs
+    # often are) runs the in-process tests.
+    name: test (${{ matrix.python-version }}${{ matrix.full && ', full' || '' }}${{ matrix.os == 'windows-latest' && ', windows' || '' }})
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +35,9 @@ jobs:
         include:
           - python-version: "3.13"
             full: true
+          - python-version: "3.13"
+            full: false
+            os: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

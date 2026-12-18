@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import logging
 import signal
@@ -295,15 +296,17 @@ def tree_cmd(bus: BusOpt = DEFAULT_BUS, wait: WaitOpt = 1.5, as_json: JsonOpt = 
                 bits.append("(excluded)")
             return "  ".join(bits)
 
+        corner, tee, bar = ("└─ ", "├─ ", "│  ") if can_encode("└├│") else ("`- ", "|- ", "|  ")
+
         def render(n: str, prefix: str, last: bool, excluded: bool, path: set[str]) -> None:
-            typer.echo(prefix + ("└─ " if last else "├─ ") + line(n, excluded))
+            typer.echo(prefix + (corner if last else tee) + line(n, excluded))
             if n in path:
                 return
             kids = children.get(n, [])
             ex = set(handles[n].remote.excluded) if n in handles else set()
             for i, k in enumerate(kids):
                 render(
-                    k, prefix + ("   " if last else "│  "), i == len(kids) - 1, k in ex, path | {n}
+                    k, prefix + ("   " if last else bar), i == len(kids) - 1, k in ex, path | {n}
                 )
 
         for r in roots:
@@ -626,8 +629,50 @@ def diagram(
     typer.echo("wrote " + ", ".join(str(p) for p in written))
 
 
+# -- terminals that are not UTF-8 ----------------------------------------------------------
+
+_ASCII_FALLBACK = {"Ω": "Ohm", "µ": "u", "μ": "u", "°": "deg", "±": "+/-", "…": "..."}
+
+
+def _ascii_fallback(err: UnicodeError) -> tuple[str, int]:
+    """Codec error handler: common unit symbols as ASCII, anything else as ``?``."""
+    if not isinstance(err, UnicodeEncodeError):
+        raise err
+    bad = err.object[err.start : err.end]
+    return "".join(_ASCII_FALLBACK.get(c, "?") for c in bad), err.end
+
+
+codecs.register_error("fsm-ascii", _ascii_fallback)
+
+
+def can_encode(text: str, stream: Any = None) -> bool:
+    """Whether ``stream`` (default: stdout) can print ``text`` as it is."""
+    encoding = getattr(stream or sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
+
+
+def make_output_safe() -> None:
+    """Keep the CLI from crashing on output it cannot encode.
+
+    On Windows, output that is piped or redirected (``fsm tree > tree.txt``) uses the ANSI
+    code page (cp1252...), which has no box-drawing characters and no ``Ω``: Python would
+    raise ``UnicodeEncodeError``. Such streams get the ``fsm-ascii`` error handler: unit
+    symbols become ASCII (``Ω`` -> ``Ohm``), the tree is drawn with ASCII lines.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)  # io.TextIOWrapper only
+        if reconfigure is not None and not can_encode("└Ωµ°", stream):
+            with contextlib.suppress(ValueError):
+                reconfigure(errors="fsm-ascii")
+
+
 def main() -> None:
     """Console-script entry point."""
+    make_output_safe()
     app()
 
 

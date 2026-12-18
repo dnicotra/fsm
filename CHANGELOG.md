@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Windows:** CI runs the in-process tests on Windows (Python 3.13). Fixed: on Windows, CLI
+  output that is piped or redirected (`fsm tree > tree.txt`) uses the ANSI code page and
+  crashed with `UnicodeEncodeError` on the tree's box-drawing lines and on units such as
+  `Ω`; such output now uses ASCII lines and spells those units out (`10 Ohm`).
+
 - Tests: the chaos test (marked `slow`) runs only with `--slow` or when its file is named,
   so a local run takes ~30 s instead of ~42 s. CI runs the in-process tests on Python 3.11
   and 3.12 (~20 s) and everything, with `--slow`, on 3.13; only that job installs
