@@ -116,7 +116,10 @@ trip   = ramping.to(tripped).when(current.above(100))               # interrupts
 ```
 
 Rules interrupt only while a callback of yours is running: a command that has finished its
-callbacks and is completing is let to complete.
+callbacks and is completing is let to complete. "Yours" means the callbacks found by name
+(`on_ramp_up`, `after_ramp_up`, `on_enter_ramping`...); callbacks attached with a decorator
+(`@ramp_up.on`) are not tracked, so rules do not interrupt them. Interrupting events and
+`abort` cut them short all the same.
 
 Rule-fired transitions are never interrupted, by rules or by anything else: the protective
 action of a trip (`on_enter_tripped()` dropping the output) always runs to the end.

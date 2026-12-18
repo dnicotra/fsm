@@ -234,10 +234,17 @@ def action_callback_names(cls: type, *, include_async: bool = False) -> list[str
 
     Guards (``cond``/``unless``) are not included: they must stay quick and synchronous.
     """
+    from statemachine.callbacks import SpecReference
+
     names: set[str] = set()
     for specs in _all_spec_lists(cls):
         for spec in specs:
             if spec.group.name not in _ACTION_GROUPS:
+                continue
+            if spec.reference is not SpecReference.NAME:
+                # Attached as a callable (``@event.on`` decorators, ``on=func``): the
+                # library calls that function object, not the attribute; an instance
+                # attribute of the same name would replace it and break the call.
                 continue
             name = spec.attr_name
             if not isinstance(name, str) or not name:
