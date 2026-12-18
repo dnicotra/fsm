@@ -59,6 +59,8 @@ FAULT_STATES = {"fault", "error", "tripped", "alarm", "interlock", DEAD}
 """States pinned at the top of the overview (plus DEAD)."""
 
 OVERVIEW_CONTROLS = {"exclude", "include", "manual", "abort"}
+MUTATING_OPS = {"send", "set", "control", "take", "release"}
+"""WebSocket operations refused by a read-only overview."""
 LOCAL_CONTROLS = OVERVIEW_CONTROLS | {"force_state", "set_poll", "reconnect"}
 
 _PANEL_FOR = re.compile(r"<sm-panel\b[^>]*\bfor=\"([^\"]+)\"", re.IGNORECASE)
@@ -114,14 +116,18 @@ class UIBridge:
         user: str | None = None,
         title: str = "fsm",
         reload_interval: float = 0.3,
+        read_only: bool = False,
     ) -> None:
         self.directory = directory
         self.ownership = ownership
         self.runtime = runtime
         self.panels_dir = Path(panels_dir) if panels_dir else None
         host = socket.gethostname()
-        self.default_user = user or f"ui@{host}"
+        self.fixed_user = user
+        """Name every overview browser starts as; ``None``: ``ui@<browser address>``."""
         self.local_user = f"local@{host}"
+        self.read_only = read_only
+        """Overview refuses commands, setting writes and ownership changes."""
         self.title = title
         self.reload_interval = reload_interval
         self.connections: set[Connection] = set()
@@ -247,12 +253,21 @@ class UIBridge:
     async def handle(self, ws: WebSocket, local: bool) -> None:
         """Serve one browser connection."""
         await ws.accept()
-        conn = Connection(ws, local, self.local_user if local else self.default_user)
+        conn = Connection(ws, local, self.local_user if local else self.default_user(ws))
         self.connections.add(conn)
         sender = asyncio.get_running_loop().create_task(self._sender(conn))
+        read_only = self.read_only and not local
         try:
             await ws.send_text(
-                json.dumps({"t": "hello", "user": conn.user, "local": local, "names": self.names()})
+                json.dumps(
+                    {
+                        "t": "hello",
+                        "user": conn.user,
+                        "local": local,
+                        "read_only": read_only,
+                        "names": self.names(),
+                    }
+                )
             )
             while True:
                 msg = json.loads(await ws.receive_text())
@@ -301,7 +316,18 @@ class UIBridge:
         user = conn.user
         return MachineHandle(self.directory.get(name), user, lambda: user)
 
+    def default_user(self, ws: WebSocket) -> str:
+        """The name an overview browser starts as: ``ui@<its address>``, so that one
+        browser's ownership keeps the others out (unless they type the owner's name: this
+        is a guard against accidents, not an authentication)."""
+        if self.fixed_user:
+            return self.fixed_user
+        client = ws.client.host if ws.client is not None else "unknown"
+        return f"ui@{client}"
+
     async def _op(self, conn: Connection, op: str | None, msg: dict[str, Any]) -> Any:
+        if op in MUTATING_OPS and self.read_only and not conn.local:
+            raise PermissionError("this overview is read-only (fsm run --ui-read-only)")
         if op == "user":
             if not conn.local and msg.get("user"):
                 conn.user = str(msg["user"])[:64]
@@ -658,12 +684,15 @@ async def serve_ui(
     *,
     title: str | None = None,
     allowed_origins: Sequence[str] = (),
+    read_only: bool = False,
 ) -> UIServers:
     """Start the overview (on ``host:port``) and local (on ``127.0.0.1:local_port``) UIs
     for a running runtime.
 
     ``allowed_origins``: origins, besides the overview's own address, whose pages may use
     the overview (a reverse proxy's public origin, e.g. ``https://lab.example.org``).
+    ``read_only``: the overview shows everything but refuses commands, setting writes and
+    ownership changes (the local view is not affected).
     """
     bridge = UIBridge(
         runtime.directory,
@@ -671,6 +700,7 @@ async def serve_ui(
         runtime=runtime,
         panels_dir=panels,
         title=title or "fsm — " + ", ".join(runtime.domains),
+        read_only=read_only,
     )
     await bridge.start()
 

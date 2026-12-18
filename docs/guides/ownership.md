@@ -105,6 +105,7 @@ expert drives a device by hand without taking it out of the tree.
 ## Who is "the user"?
 
 There is no authentication: a user is a name. In Python it is `Tree(user=...)`, on the
-command line `--as` (or `FSM_USER`), in the UI the operator field; the default is
-`user@hostname`. Ownership prevents accidents, not malice — keep the bus on a trusted
-network.
+command line `--as` (or `FSM_USER`), in the UI the operator field. The default is
+`user@hostname` for programs and `ui@<browser address>` for each browser, so two browsers
+on different PCs are two users. Ownership prevents accidents, not malice — keep the bus on
+a trusted network ([Deployment](deployment.md#security)).

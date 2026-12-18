@@ -28,6 +28,7 @@ $ fsm run FILE [--domain D]... [--bus URL] [--ui] [--config deploy.yaml] [option
 | `--ui` | off | serve the web UI |
 | `--ui-port` | `8080` | overview port |
 | `--ui-host` | `0.0.0.0` | overview bind address |
+| `--ui-read-only` | off | the overview shows everything but refuses commands, setting writes and ownership changes (the local view is unaffected) |
 | `--ui-origin` | | extra origin allowed to use the overview, e.g. a reverse proxy's `https://lab.example.org` (repeatable); pages from any other site are refused |
 | `--local-port` | ui-port + 1 | local expert view port (always on 127.0.0.1) |
 | `--panels` | `panels/` next to FILE | directory of HTML panels |
@@ -35,7 +36,9 @@ $ fsm run FILE [--domain D]... [--bus URL] [--ui] [--config deploy.yaml] [option
 | `--log-level` | `INFO` | `DEBUG`, `INFO`, `WARNING`... |
 | `--debug` | off | debug logs and a loop-lag watchdog (warns above 100 ms) |
 
-The process runs until **Ctrl+C** or `SIGTERM`.
+The process runs until **Ctrl+C** or `SIGTERM`. Then it stops gracefully: running
+commands are interrupted and each machine's `fsm_shutdown()` hook is called (up to 10 s in
+all) before the process exits.
 
 ## `fsm tree`
 

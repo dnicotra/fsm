@@ -166,4 +166,6 @@ Every expert action is logged.
     Pages from other sites open in the same browser cannot use either view: both refuse
     cross-site WebSockets and posts, and the local view also requires its own CSRF token
     and answers only to `127.0.0.1`/`localhost`. Behind a reverse proxy, allow the proxy's
-    public origin with `--ui-origin` (see [Deployment](deployment.md#security)).
+    public origin with `--ui-origin` (see [Deployment](deployment.md#security)). With
+    `--ui-read-only` the overview shows everything but refuses commands; its controls are
+    greyed out and the header says READ-ONLY.

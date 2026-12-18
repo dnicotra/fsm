@@ -122,3 +122,66 @@ async def test_configured_origin_is_accepted(ui: UIServers) -> None:
     url = overview_base(ui).replace("http", "ws") + "/ws"
     ws = await websockets.connect(url, origin="https://lab.example.org")  # type: ignore[arg-type]
     await ws.close()
+
+
+# -- guards against accidents (not authentication) --------------------------------------------
+
+
+async def ws_call(ws: object, op: str, **fields: object) -> dict[str, object]:
+    import json
+
+    await ws.send(json.dumps({"op": op, "id": 1, **fields}))  # type: ignore[attr-defined]
+    while True:
+        m = json.loads(await ws.recv())  # type: ignore[attr-defined]
+        if m.get("t") == "reply" and m.get("id") == 1:
+            return m  # type: ignore[no-any-return]
+
+
+async def hello(ws: object) -> dict[str, object]:
+    import json
+
+    while True:
+        m = json.loads(await ws.recv())  # type: ignore[attr-defined]
+        if m.get("t") == "hello":
+            return m  # type: ignore[no-any-return]
+
+
+async def test_each_browser_starts_under_its_own_name(ui: UIServers) -> None:
+    """Not one shared ``ui@<server>`` name: then ownership taken in one browser would let
+    every other browser operate too."""
+    ws = await websockets.connect(overview_base(ui).replace("http", "ws") + "/ws")
+    try:
+        assert (await hello(ws))["user"] == "ui@127.0.0.1"
+    finally:
+        await ws.close()
+
+
+async def test_read_only_overview(tmp_path: Path) -> None:
+    import lab
+
+    runtime = DomainRuntime(MemoryBus().transport(), lab.MACHINES, hb_interval=0.2)
+    await runtime.start()
+    ui = await serve_ui(runtime, "127.0.0.1", _free_port(), _free_port(), read_only=True)
+    try:
+        ws = await websockets.connect(overview_base(ui).replace("http", "ws") + "/ws")
+        try:
+            assert (await hello(ws))["read_only"] is True
+            r = await ws_call(ws, "send", name="PSU::PowerSupply", event="switch_on")
+            assert r["ok"] is False and "read-only" in str(r["error"])
+            r = await ws_call(ws, "take", name="PSU::PowerSupply")
+            assert r["ok"] is False
+            assert (await ws_call(ws, "names"))["ok"] is True  # watching is fine
+        finally:
+            await ws.close()
+        # the local expert view on the PC itself is not affected
+        local = await websockets.connect(local_base(ui).replace("http", "ws") + "/ws")
+        try:
+            assert (await hello(local))["read_only"] is False
+            r = await ws_call(local, "send", name="PSU::PowerSupply", event="switch_on")
+            assert r["ok"] is True
+        finally:
+            await local.close()
+        assert runtime.host("PSU::PowerSupply").state == "on"
+    finally:
+        await ui.stop()
+        await runtime.stop()

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Lifecycle hooks** (decision D19): `fsm_resume()` lets a machine start, after a crash or
+  a restart, in the state its hardware is in (without re-running entry callbacks);
+  `fsm_shutdown()` leaves the hardware safe on a normal stop (Ctrl+C, `SIGTERM`,
+  `Tree.close()`), after the running command was interrupted. The default is unchanged:
+  the initial state. `DomainRuntime.stop(graceful=...)`, `shutdown_timeout=`. The serial
+  instrument example shows both.
+- **Guards against accidents** (decision D20): each browser is now its own user
+  (`ui@<address>`; it used to be one shared `ui@<server>`, so ownership taken in one browser
+  did not keep the others out), and `fsm run --ui-read-only` serves an overview that
+  refuses commands. Deployment docs: the security model (isolate the network for real
+  protection) and NATS URLs with TLS and credentials.
+
 - **Security:** web pages from other sites, open in a browser on a lab PC, could drive the
   machines: a cross-site form post to the local expert view could force a state, and any
   site could open the UI's WebSocket and send commands (cross-site request forgery,

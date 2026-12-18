@@ -247,6 +247,7 @@
   /* ------------------------------------------------------------- user field -- */
 
   document.addEventListener("fsm-hello", (e) => {
+    document.body.classList.toggle("sm-read-only", !!e.detail.read_only);
     const input = document.getElementById("fsm-user");
     if (!input) return;
     input.value = e.detail.user;

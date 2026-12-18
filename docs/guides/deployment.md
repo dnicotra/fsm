@@ -125,7 +125,8 @@ initial states, and everybody resynchronises with it.
 | event | effect |
 |---|---|
 | a process crashes | its machines are `DEAD` everywhere after 3 heartbeats; rules like `chiller.is_dead()` fire; ownership leases held by UIs or scripts in it expire |
-| it restarts | its machines start in their initial state; the others notice the new incarnation, fetch snapshots, re-evaluate rules |
+| it restarts | its machines start in the state `fsm_resume()` reads from the hardware, else in their initial state ([details](instruments.md#restarts-and-shutdown)); the others notice the new incarnation, fetch snapshots, re-evaluate rules |
+| it is stopped (`systemctl stop`, Ctrl+C) | running commands are interrupted, then each machine's `fsm_shutdown()` leaves its hardware safe (if it has one) |
 | a network cut | each side sees the other as `DEAD`; on reconnection the runtime announces itself again and everybody resynchronises |
 | the NATS server restarts | every process sees everything `DEAD` for a moment, reconnects, and resynchronises |
 | a driver call hangs | only that machine's worker thread is blocked; commands to it time out (`CommandTimeout`); `abort` and interrupting events still change its state, but its blocking calls wait for the hung one; the rest keeps running |
@@ -156,11 +157,23 @@ fsm versions are not guaranteed to be compatible: upgrade every PC together.
 
 ## Security
 
-There is no authentication. Keep the NATS server and the UI on the lab network (NATS
-supports TLS and accounts if you need them — `--bus tls://...`), and treat ownership as a
-guard against accidents, not against malice: anyone who can reach the overview can operate
-the lab, under any user name. The local expert view only listens on `127.0.0.1`; reach it
-through an SSH tunnel.
+fsm guards against **accidents**, not against people who mean harm. There is no
+authentication: anyone who can reach the bus or the overview can operate the lab, under any
+user name they type. If that is not acceptable, put the lab on its own network (a VLAN, a
+separate switch, a firewall that only lets the operators' PCs in): that is the protection
+fsm relies on.
+
+Within the network, the guards are:
+
+- **ownership**: whoever took a machine is the only one who can command it. Each browser
+  starts under its own name, `ui@<its address>`, so a colleague's browser cannot operate
+  what yours took unless they deliberately type your name;
+- **a read-only overview**: `fsm run ... --ui --ui-read-only` shows everything but refuses
+  commands, setting writes and ownership changes, for a screen in the corridor or an
+  office network. The local expert view on the PC itself is not affected;
+- **the local expert view** only listens on `127.0.0.1`; reach it through an SSH tunnel;
+- **the bus**: NATS URLs can carry TLS and credentials, `--bus tls://nats.lab:4222` and
+  `--bus nats://fsm:secret@nats.lab:4222` (configure the server to match).
 
 What the UI does protect against is **other web pages**. A browser on a lab PC also opens
 sites from anywhere, and without protection such a page could send commands to

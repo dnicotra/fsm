@@ -214,3 +214,48 @@ Both apps now sit behind an ASGI middleware (`fsm/ui/security.py`) that refuses 
 Not covered: anyone who can reach the overview over the network can still operate the lab
 under any user name, and the overview does not check its `Host` (a rebinding page could
 read it). That is the missing authentication, a separate decision.
+
+## D19 — restarts and shutdown are the machine's choice
+
+A restarted process used to put every machine in its initial state, running its entry
+callbacks, whatever the hardware was doing: after a crash with the high voltage on, the
+tree said `off`. What is right depends on the instrument (keep a cryostat cold, but drop a
+supply to 0 V?), so each machine chooses, with a minimal default:
+
+- `fsm_resume() -> str | None`, called during construction (from `super().__init__()`,
+  once the driver is open), returns the state to start in. The machine is then built on a
+  python-statemachine model that already holds that state, so the library skips the
+  initial entry: **no entry callbacks run**, nothing is sent to the hardware. Only
+  top-level atomic states can be resumed. It must be synchronous (it runs inside
+  `__init__`). On an exception or an unknown state the default applies, and the error is
+  logged.
+- The **default** (`None`) is the old behaviour: the initial state, entered with its
+  callbacks. For the usual machine whose initial state is `off`, that already drives the
+  hardware to safe.
+- `fsm_shutdown()` runs on a graceful stop (`DomainRuntime.stop()`, which `fsm run` calls
+  on Ctrl+C and `SIGTERM`, and `Tree.close()`), after the host stopped serving commands,
+  interrupted the running command (`CommandInterrupted` "... by shutdown"), let a running
+  rule cascade finish and stopped polling. It runs through `_call` (worker thread for a
+  plain `def`), within `shutdown_timeout` (10 s) for all machines together; a hook still
+  running then is abandoned and logged. The default does nothing. `stop(graceful=False)`
+  (used by `Tree.kill` to simulate a crash) skips all of it.
+
+`Tree.close()` now stops its runtimes before its own client side, so that commands it sent
+get their replies during a graceful stop.
+
+## D20 — guards against accidents; isolation against people
+
+The lab is protected from people who mean harm by its network, not by fsm (the owner's
+choice): fsm offers no authentication, and a lab that needs it puts its PCs, its NATS server
+and its UI on a network of their own. Within that network fsm guards against accidents:
+
+- **each browser is its own user** (`ui@<browser address>`). Before, every browser of an
+  overview was `ui@<server>`, the same user, so ownership taken in one browser let all the
+  others operate. Typing someone else's name remains possible: deliberate, not an accident.
+  Behind a reverse proxy every browser has the proxy's address.
+- **`--ui-read-only`** makes the overview refuse `send`, `set`, `control`, `take` and
+  `release` (server side; the page greys its controls out). The local view, on the PC
+  itself, is not affected.
+- Cross-site protection (D18) keeps web pages from other sites out.
+- The bus: NATS URLs already carry TLS (`tls://`) and credentials (`nats://user:pass@`);
+  documented rather than wrapped in options.

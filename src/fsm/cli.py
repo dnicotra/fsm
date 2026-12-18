@@ -58,6 +58,13 @@ def run(
         int | None, typer.Option("--local-port", help="Local expert UI port (127.0.0.1 only).")
     ] = None,
     ui_host: Annotated[str, typer.Option("--ui-host", help="Overview bind address.")] = "0.0.0.0",
+    ui_read_only: Annotated[
+        bool,
+        typer.Option(
+            "--ui-read-only",
+            help="The overview shows everything but refuses commands (local view unaffected).",
+        ),
+    ] = False,
     ui_origin: Annotated[
         list[str] | None,
         typer.Option(
@@ -103,6 +110,7 @@ def run(
             panels,
             prometheus,
             ui_origin or [],
+            ui_read_only,
         )
     )
 
@@ -119,6 +127,7 @@ async def _run(
     panels: Path | None,
     prometheus: int | None = None,
     ui_origins: list[str] | None = None,
+    ui_read_only: bool = False,
 ) -> None:
     from .runtime import DomainRuntime
     from .transport import make_transport
@@ -141,7 +150,13 @@ async def _run(
         from .ui.app import serve_ui
 
         ui_servers = await serve_ui(
-            runtime, ui_host, ui_port, local_port, panels, allowed_origins=ui_origins or ()
+            runtime,
+            ui_host,
+            ui_port,
+            local_port,
+            panels,
+            allowed_origins=ui_origins or (),
+            read_only=ui_read_only,
         )
         host, port = ui_servers.overview_address
         print(
