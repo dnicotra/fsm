@@ -12,7 +12,7 @@ from fsm import cli
 
 def test_unit_symbols_and_tree_lines_degrade_to_ascii(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = io.BytesIO()
-    out = io.TextIOWrapper(raw, encoding="cp1252", write_through=True)
+    out = io.TextIOWrapper(raw, encoding="cp1252", newline="\n", write_through=True)
     monkeypatch.setattr(sys, "stdout", out)
     assert not cli.can_encode("└")
     cli.make_output_safe()
@@ -24,7 +24,7 @@ def test_unit_symbols_and_tree_lines_degrade_to_ascii(monkeypatch: pytest.Monkey
 
 def test_utf8_streams_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = io.BytesIO()
-    out = io.TextIOWrapper(raw, encoding="utf-8", write_through=True)
+    out = io.TextIOWrapper(raw, encoding="utf-8", newline="\n", write_through=True)
     monkeypatch.setattr(sys, "stdout", out)
     cli.make_output_safe()
     assert out.errors == "strict"
