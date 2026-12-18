@@ -4,6 +4,7 @@ cut a running command short; protective work is never interrupted."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
@@ -74,7 +75,8 @@ class Psu(DistributedStateMachine, domain="INT"):
         try:
             for _ in range(30):
                 self.ramp_steps += 1
-                self.fsm_sleep(0.1)
+                time.sleep(0.02)  # a driver call: readings queued meanwhile must not be lost
+                self.fsm_sleep(0.08)
         finally:
             self.ramping_now = False
 
@@ -324,3 +326,31 @@ async def test_interrupt_over_nats(nats_server: object) -> None:
                 await start
     finally:
         await runtime.stop()
+
+
+def test_worker_thread_runs_queued_calls_inside_a_wait() -> None:
+    from fsm.worker import WorkerThread
+
+    worker = WorkerThread("test-worker")
+    order: list[str] = []
+    stop = threading.Event()
+
+    def long_call() -> str:
+        order.append("long: start")
+        time.sleep(0.05)  # busy, not waiting: a read submitted now is queued...
+        worker.wait(0.2)  # ...and runs here, inside the wait
+        order.append("long: end")
+        interrupted = worker.wait(5.0, stop)
+        return "interrupted" if interrupted else "timed out"
+
+    long = worker.submit(long_call)
+    time.sleep(0.01)
+    read = worker.submit(lambda: order.append("read") or 42)
+    assert read.result(timeout=1) == 42
+    assert order == ["long: start", "read"]
+    time.sleep(0.25)
+    stop.set()
+    worker.wake()
+    assert long.result(timeout=1) == "interrupted"
+    assert order == ["long: start", "read", "long: end"]
+    worker.shutdown()

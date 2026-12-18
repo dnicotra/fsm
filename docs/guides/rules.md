@@ -97,52 +97,24 @@ no rule applies.
 
 ## Rules interrupt commands
 
-Rules keep being evaluated while a command's callbacks run. If a rule becomes enabled in
-the machine's current state meanwhile, it **interrupts** the command and fires:
+Rules keep being evaluated while a command's callbacks run. A rule that becomes enabled
+meanwhile **interrupts** the command and fires, so a trip is not held up by a 30-second
+ramp:
 
 ```python
-start = off.to(ramping)
-trip  = ramping.to(fault).when(current.above(2.0))
-
-async def after_start(self) -> None:      # runs in `ramping`
-    for v in range(0, 1000, 10):
-        await self.run_blocking(self.dev.write, f"VOLT {v}")
-        await asyncio.sleep(0.5)          # cancelled here when `trip` fires
+ramp_up = off.to(ramping)
+trip    = ramping.to(tripped).when(current.above(100))        # interrupts the ramp
+ramped  = ramping.to(on).when(at_target, interrupt=False)     # lets the ramp finish
 ```
 
-If the commanded transition already reached its target (`ramping` here), the command still
-succeeds — the rule just took over sooner. If it was cut before (in `before_`/`on_`
-callbacks, while still in the source state), the sender gets `CommandInterrupted`.
+If the command had already reached its target state, it still succeeds: the rule just took
+over sooner. Otherwise its sender gets `CommandInterrupted`. Give `interrupt=False` to
+rules that *complete* a command's work rather than protect against something. Rule-fired
+transitions themselves are never interrupted: a trip's protective action always runs to the
+end.
 
-A rule that should let commands finish — typically one that *completes* the command's
-work — opts out:
-
-```python
-all_on = ramping.to(on).when(chans.all("on"), interrupt=False)
-```
-
-Rule-fired transitions themselves are never interrupted, by anything: the protective action
-of a `trip` always completes. See [interrupting a command](#interrupting-a-command) for
-`stop` and `abort`.
-
-## Interrupting a command
-
-Commands normally run one after the other. Mark the events that must not wait in line:
-
-```python
-stop = (ramping.to(off) | on.to(off)).interrupts()     # or: interrupts(ramping.to(off))
-```
-
-Sent while another command runs, `stop` interrupts it (if `stop` is allowed in the current
-state; otherwise it waits and runs first). The interrupted sender gets `CommandInterrupted`.
-`await handle.abort()` (CLI `fsm abort`, the **abort** button of the UI) interrupts the
-running command without a transition and drops the commands waiting behind it. Both obey
-ownership like any command.
-
-`async` callbacks are cancelled at their next `await`. Blocking callbacks in the worker
-thread cannot be cut from outside: wait with `self.fsm_sleep(seconds)` instead of
-`time.sleep()` (it returns early by raising `CommandInterrupted`, and lets the machine's
-own readings through meanwhile), or check `self.fsm_interrupted` between steps.
+How this works, which callbacks rules can interrupt, and how to write callbacks that can be
+interrupted: [Long commands and interruption](commands.md).
 
 ## Stale information
 

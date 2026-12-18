@@ -10,7 +10,14 @@
   abort button interrupt it and drop the waiting commands. Interrupted senders get the
   new `CommandInterrupted`. Rule-fired transitions, setting writes and control actions are
   never interrupted. Blocking callbacks cooperate through `self.fsm_sleep()` (which also
-  lets the machine's readings through while it waits) and `self.fsm_interrupted`.
+  lets the machine's readings through while it waits) and `self.fsm_interrupted`. New
+  guide: *Long commands and interruption*; new example: `examples/ramp` (HV ramp). The
+  crate's `power_off` and the interlock's `ramp_down` are now interrupting events.
+- A machine's worker thread is now fsm's own `WorkerThread` instead of a one-thread
+  `ThreadPoolExecutor` (a daemon thread: a hung driver call no longer keeps the process
+  alive). `MachineHost.executor` is gone.
+- Behaviour change: the published state is current while a command's callbacks run (it
+  used to show the state before the command until the callbacks were done).
 - Fixed: `a.to(x).when(p) | b.to(x).when(q)` silently registered no rule at all; each part
   now keeps its own rule.
 

@@ -7,10 +7,10 @@ from fsm import (
     DistributedStateMachine, State, instance,          # machines
     Child, Children, Peer,                             # relationships
     Monitored, Setting,                                # parameters
-    predicate, when,                                   # rules
+    predicate, when, interrupts,                       # rules
     Tree, MachineHandle, DomainRuntime,                # running
     DEAD, UNKNOWN,                                     # pseudo-states
-    TransitionNotAllowed, NotOwner, SettingRejected,   # errors...
+    TransitionNotAllowed, NotOwner, CommandInterrupted, # errors...
 )
 ```
 
@@ -18,7 +18,7 @@ from fsm import (
 
 ::: fsm.DistributedStateMachine
     options:
-      members: [fsm_name, active_state_ids, state_name, run_blocking, fsm_default_name]
+      members: [fsm_name, active_state_ids, state_name, run_blocking, fsm_sleep, fsm_interrupted, fsm_default_name]
 
 ::: fsm.instance
 
@@ -27,6 +27,12 @@ from fsm import (
       members: [full_name, domain_name]
 
 ::: fsm.when
+
+::: fsm.interrupts
+
+::: fsm._compat.WhenTransitionList
+    options:
+      members: [when, interrupts]
 
 ## Relationships
 
@@ -71,7 +77,7 @@ from fsm import (
 ::: fsm.MachineHandle
     options:
       inherited_members: true
-      members: [state, is_, is_dead, params, owner, allowed_events, meta, manual, excluded_children, send, control, wait_for, wait_param]
+      members: [state, is_, is_dead, params, owner, allowed_events, meta, manual, excluded_children, send, abort, control, wait_for, wait_param]
 
 ::: fsm.proxies.ParamView
     options:
@@ -80,7 +86,7 @@ from fsm import (
 ::: fsm.proxies.ChildProxy
     options:
       inherited_members: true
-      members: [state, is_, is_dead, params, excluded, send]
+      members: [state, is_, is_dead, params, excluded, send, abort]
 
 ::: fsm.proxies.ChildrenProxy
     options:
@@ -97,7 +103,7 @@ from fsm import (
 ::: fsm.errors
     options:
       show_root_heading: false
-      members: [DistError, MachineDead, CommandTimeout, CommandRejected, NotOwner, SettingRejected, RuleLoopError, RemoteError, PayloadTooLarge, UnknownMachine]
+      members: [DistError, MachineDead, CommandTimeout, CommandInterrupted, CommandRejected, NotOwner, SettingRejected, RuleLoopError, RemoteError, PayloadTooLarge, UnknownMachine]
 
 ## Testing
 

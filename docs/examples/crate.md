@@ -6,7 +6,7 @@ crate machine.
 
 **Shows:** `instance(...)` for many instances of one class, `Children("HV::ch{00..15}")`,
 `all` / `any` / `count` predicates, commands to a whole group with `asyncio.gather`,
-excluding a channel at run time.
+excluding a channel at run time, an interrupting `power_off`.
 
 ```mermaid
 stateDiagram-v2
@@ -63,5 +63,7 @@ same PC or on two.
 
 - `fsm include CRATE::crate HV::ch03` after the run, and watch the crate become `partial`.
 - `fsm manual HV::ch00 on`, then `power_off`: `ch00` stays on, the crate sees it.
+- Send `power_off` while `power_on` is still switching the channels on: it interrupts
+  `power_on` instead of waiting ([interruptible commands](../guides/commands.md)).
 - Replace the `asyncio.gather` with `await self.chans.send("switch_on")`, which raises an
   `ExceptionGroup` if a channel refuses.

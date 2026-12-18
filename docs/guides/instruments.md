@@ -102,32 +102,38 @@ async def on_switch_on(self) -> None:
     await self.run_blocking(self.scpi.write, "OUTP 1")
 ```
 
-or keep it blocking and wait with `self.fsm_sleep()`, which lets the machine's readings
-through while it waits and returns early (raising `CommandInterrupted`) when the command is
-[interrupted](rules.md#interrupting-a-command) by a rule, a `stop` or an `abort`:
+or keep it blocking and wait with `self.fsm_sleep()` instead of `time.sleep()`:
 
 ```python
 def after_ramp_up(self) -> None:
     for v in range(0, 1001, 50):
         self.scpi.write(f"VOLT {v}")
-        self.fsm_sleep(0.5)
+        self.fsm_sleep(0.5)        # readings go on meanwhile; returns early if interrupted
 ```
 
-Put long work where the machine's state says it is happening: in a callback of the
-*transitional* state (`after_ramp_up`, `on_enter_ramping`), not in `on_ramp_up`, which runs
-while the machine is still in its source state — so rules of `ramping`, like a trip, apply
-to it.
+A command that takes a while can be **interrupted**: by a rule (a trip), by an event marked
+`.interrupts()` (a `stop`), or by `abort`. Three habits make that safe:
 
-For operations that take more than a few seconds (configuring a digitizer, ramping high
-voltage), don't make the command wait at all: model them as **transitional states** ended by
-a rule. See [Rules and interlocks](rules.md#transitional-states).
+- put long work in a callback of the *transitional* state (`after_ramp_up()`,
+  `on_enter_ramping()`), not in `on_ramp_up()`, which runs while the machine still says
+  `off`, so the rules of `ramping` would not apply to it;
+- wait with `fsm_sleep()` (blocking) or `await` (async), never `time.sleep()`;
+- make hardware safe where the safe state is *entered* (`on_enter_off()` zeroing the
+  output), so it happens whatever was interrupted.
+
+[Long commands and interruption](commands.md) explains all of it; the
+[HV ramp example](../examples/ramp.md) puts it together.
+
+For operations that take more than a few seconds, or whose duration you don't control
+(configuring a digitizer), don't make the command wait at all: model them as
+**transitional states** ended by a rule. See [Rules and interlocks](rules.md#transitional-states).
 
 !!! warning "Command timeouts"
 
     `send()` waits 5 s by default for the owner side's verdict, which includes running the
-    transition's callbacks. A longer callback makes the caller get `CommandTimeout` (the
-    transition still completes). Pass `timeout=` for the occasional slow command, or use a
-    transitional state.
+    transition's callbacks. A longer callback makes the caller get `CommandTimeout`, but the
+    command runs on (use `abort` to stop it). Pass `timeout=` for the occasional slow
+    command, or use a transitional state.
 
 ## The whole machine
 

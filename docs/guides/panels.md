@@ -149,8 +149,8 @@ wrong, and actions that are deliberately not on the overview:
 
 - per parameter: value, quality, poll period, last poll duration, polls and errors, the last
   error message;
-- rule errors (including halted automatic transitions), the command queue length, owner,
-  manual mode and exclusions;
+- rule errors (including halted automatic transitions), the command running and the number
+  waiting, owner, manual mode and exclusions;
 - the machine's recent log;
 - **force state** (bypasses transitions and guards), **force-take ownership**, **release**,
   **change a poll interval**, **reconnect driver** (calls the machine's `reconnect()`).

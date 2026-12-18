@@ -71,8 +71,8 @@ A `Setting` has the options of a `Monitored`, plus:
 | `allowed_in` | states in which the setting may be written; refused otherwise |
 
 Whoever writes a setting — `await proxy.params.v_set.set(12)`, `fsm set PSU::PowerSupply.v_set 12`,
-the UI, a parent machine — the write goes to the machine's own process and, in its command
-queue:
+the UI, a parent machine — the write goes to the machine's own process and runs as a
+command: in line with the others (behind a command that is running), never interrupted:
 
 1. **ownership** is checked (`NotOwner` if someone else owns the machine);
 2. the **state** must be in `allowed_in`;

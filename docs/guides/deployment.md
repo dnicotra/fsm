@@ -128,7 +128,7 @@ initial states, and everybody resynchronises with it.
 | it restarts | its machines start in their initial state; the others notice the new incarnation, fetch snapshots, re-evaluate rules |
 | a network cut | each side sees the other as `DEAD`; on reconnection the runtime announces itself again and everybody resynchronises |
 | the NATS server restarts | every process sees everything `DEAD` for a moment, reconnects, and resynchronises |
-| a driver call hangs | only that machine's worker thread is blocked; commands to it time out (`CommandTimeout`); the rest keeps running |
+| a driver call hangs | only that machine's worker thread is blocked; commands to it time out (`CommandTimeout`); `abort` and interrupting events still change its state, but its blocking calls wait for the hung one; the rest keeps running |
 | a reader raises | the parameter's quality becomes `error`; rules using it see *unknown* |
 
 Write coordinators so they survive restarts: check a child's state before commanding it.

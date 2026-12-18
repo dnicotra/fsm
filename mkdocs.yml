@@ -113,6 +113,7 @@ nav:
       - guides/index.md
       - Wrapping instruments: guides/instruments.md
       - Rules and interlocks: guides/rules.md
+      - Long commands and interruption: guides/commands.md
       - Parameters: guides/parameters.md
       - Ownership and partitioning: guides/ownership.md
       - Panels and synoptics: guides/panels.md
@@ -125,6 +126,7 @@ nav:
       - examples/index.md
       - A heater: examples/hello.md
       - Vacuum interlock: examples/interlock.md
+      - HV ramp: examples/ramp.md
       - HV crate: examples/crate.md
       - Serial instrument: examples/instrument.md
       - DAQ integration: examples/daq.md

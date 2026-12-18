@@ -369,7 +369,12 @@ def get(
             return
         typer.echo(f"{name}  {h.state}" + (f"  owner={h.owner}" if h.owner else ""))
         automatic = set(h.meta.automatic) if h.meta else set()
-        manual = [e for e in h.allowed_events if e not in automatic]
+        urgent = set(h.meta.interrupting) if h.meta else set()
+        manual = [
+            f"{e} (interrupts)" if e in urgent else e
+            for e in h.allowed_events
+            if e not in automatic
+        ]
         auto = [e for e in h.allowed_events if e in automatic]
         if manual:
             typer.echo(f"  events: {', '.join(manual)}")

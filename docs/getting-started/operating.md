@@ -26,7 +26,8 @@ live log of transitions. Click a machine to open its panel next to the list:
 ![The tree with a machine panel](../assets/screenshots/ui-tree.png){ .screenshot }
 
 Every button the UI shows is an event allowed in the current state, and it disappears as
-soon as the state changes. Writes go through exactly the same path as Python code and the
+soon as the state changes. Red buttons are interrupting events (a `stop` that does not wait
+for a running command); **abort** interrupts whatever command the machine is running. Writes go through exactly the same path as Python code and the
 command line, as the operator named in the top-right corner — so ownership applies.
 
 ### The local expert view — <http://127.0.0.1:8081/local>
@@ -54,6 +55,7 @@ $ export FSM_BUS=nats://127.0.0.1:4222
 | see the whole tree | `fsm tree` |
 | see one machine, or one value | `fsm get PSU::PowerSupply`, `fsm get PSU::PowerSupply.current` |
 | send an event (with arguments) | `fsm send LAB::Measurement configure`, `fsm send DAQ::x start run=42` |
+| interrupt a running command | `fsm abort LAB::Measurement` |
 | change a setting | `fsm set PSU::PowerSupply.v_set 12` |
 | follow what happens | `fsm watch`, `fsm watch 'HV::*'` |
 | take, release a machine | `fsm take LAB::Measurement --as alice`, `fsm release ...` |

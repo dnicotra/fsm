@@ -4,7 +4,8 @@
     {% if m.owner %}<small>owner {{ m.owner }}</small>{% endif %}
     {% if m.manual %}<small class="warn">MANUAL</small>{% endif %}
     {% if m.rules_halted %}<small class="err">RULES HALTED</small>{% endif %}
-    <small>queue {{ m.queue }}</small></h3>
+    {% if m.running %}<small class="warn">running {{ m.running }}</small>{% endif %}
+    <small>waiting {{ m.queue }}</small></h3>
   <div class="sm-actions">
     <form hx-post="/local/action" hx-target="#flash">
       <input type="hidden" name="machine" value="{{ m.name }}">

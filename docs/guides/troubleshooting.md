@@ -59,9 +59,45 @@ predicate (a missing `~`).
 ## Commands time out (`CommandTimeout`)
 
 The machine did not answer within `timeout` (5 s by default). Usually a callback is slow —
-a blocking driver call, a long `sleep`. The transition still completes. Pass `timeout=` for
-the occasional slow command, or model long operations as
+a blocking driver call, a long `sleep` — or the command waited in line behind a slow one.
+The command still runs to its end; `abort` stops it. Pass `timeout=` for the occasional
+slow command, or model long operations as
 [transitional states](rules.md#transitional-states).
+
+## `CommandInterrupted`
+
+The command started, but its callbacks were cut short: a rule became enabled before it
+reached its target state, an event marked `.interrupts()` arrived (the message names it and
+its sender), or somebody sent `abort` ("aborted by ... before it ran" if it was still
+waiting). The machine is in the state the message names; what the callbacks had already
+done is not undone. See [Long commands and interruption](commands.md).
+
+## A command was cut short by a rule
+
+Rules interrupt commands by default. A rule that *completes* the command's work (a "done"
+or "all on" rule) can end its callback before it has finished: give that rule
+`.when(..., interrupt=False)`.
+
+## "a blocking callback is still running in the worker thread"
+
+A command was interrupted, but its blocking callback did not stop: it uses `time.sleep()`
+or a long driver call. Until it returns, the machine's other blocking calls wait — including
+the new state's callbacks (the hardware does not follow the state) and the readings. Wait
+with `self.fsm_sleep()`, or check `self.fsm_interrupted` between steps
+([details](commands.md#blocking-callbacks)).
+
+## "still running 1 s after being interrupted"
+
+An `async` callback did not stop when it was interrupted: it catches `CancelledError`
+(a bare `except:` or `except BaseException:`) and carries on. Let `CancelledError`
+propagate; use `finally:` for cleanup.
+
+## `stop` waits for the running command
+
+Only events marked `.interrupts()` interrupt a running command:
+`stop = (ramping.to(off) | on.to(off)).interrupts()`. An interrupting event that is not
+allowed in the current state also waits (and then runs first). And nothing interrupts a
+rule-fired transition, a setting write or a control action.
 
 ## `NotOwner`
 

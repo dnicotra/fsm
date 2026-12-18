@@ -27,7 +27,6 @@ import socket
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
@@ -74,6 +73,7 @@ from .messages import (
 from .params import Setting, param_state
 from .proxies import Directory, RemoteMachine, rpc_subject, split_name, subject_base
 from .rules import Rule, RuleEngine
+from .worker import WorkerThread
 
 if TYPE_CHECKING:
     from .ownership import Ownership
@@ -167,7 +167,7 @@ class MachineHost:
         self.domain, self.short = split_name(self.name)
         self.cls = spec.cls
         self.machine: DistributedStateMachine | None = None
-        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"fsm-{self.short}")
+        self.worker = WorkerThread(f"fsm-{self.short}")
         self.seq = 0
         self.excluded: set[str] = set()
         self.manual = False
@@ -181,15 +181,7 @@ class MachineHost:
         self._action: _Action | None = None
         self._eval_pending = False
         self._flush_pending = False
-        self._thread_depth = 0
         self._callback_depth = 0
-        self._thread_ident: int | None = None
-        self._yield_lock = threading.Lock()
-        self._sleeping = False
-        self._yield_jobs: collections.deque[tuple[Callable[[], Any], Future[Any]]] = (
-            collections.deque()
-        )
-        self._work = threading.Event()
         self.rules_halted = False
         self._transitions: list[_Transition] = []
         self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
@@ -276,7 +268,7 @@ class MachineHost:
         self._commands.clear()
         for job in pending:
             self._reply(job, self._error_reply(job.cmd, "MachineDead", f"{self.name} stopped"))
-        self.executor.shutdown(wait=False, cancel_futures=True)
+        self.worker.shutdown()
 
     # -- helpers ------------------------------------------------------------------------
 
@@ -307,26 +299,8 @@ class MachineHost:
     async def run_blocking(self, call: Callable[[], R]) -> R:
         """Run ``call()`` in this machine's worker thread (in the caller's context, so
         that a command's callbacks see its interrupt flag)."""
-        loop = asyncio.get_running_loop()
         ctx = contextvars.copy_context()
-
-        def run() -> R:
-            self._thread_ident = threading.get_ident()
-            self._thread_depth += 1
-            try:
-                return ctx.run(call)
-            finally:
-                self._thread_depth -= 1
-
-        future: Future[R] | None = None
-        with self._yield_lock:  # never held across an await: the thread takes it too
-            if self._sleeping:  # a callback waits in fsm_sleep(): it runs the call itself
-                future = Future()
-                self._yield_jobs.append((run, future))
-                self._work.set()
-        if future is not None:
-            return await asyncio.wrap_future(future)
-        return await loop.run_in_executor(self.executor, run)
+        return await asyncio.wrap_future(self.worker.submit(functools.partial(ctx.run, call)))
 
     async def run_callback(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Run a user action callback (enter/exit/before/on/after): ``async def`` ones on
@@ -342,45 +316,19 @@ class MachineHost:
 
     @property
     def _thread_busy(self) -> bool:
-        return self._thread_depth > 0
+        return self.worker.busy
 
     def on_worker_thread(self) -> bool:
         """Whether the caller runs in this machine's worker thread."""
-        return threading.get_ident() == self._thread_ident
+        return self.worker.on_thread()
 
     def sleep_in_thread(self, seconds: float, token: threading.Event | None) -> None:
         """``fsm_sleep()`` in the worker thread: wait, running meanwhile the blocking calls
-        that queue for the thread (parameter reads above all), so that rules keep seeing
-        fresh values during a long blocking callback; driver calls still never overlap.
+        queued for the thread (parameter reads above all), so that rules keep seeing fresh
+        values during a long blocking callback; driver calls still never overlap.
         Raises :class:`CommandInterrupted` as soon as ``token`` is set."""
-        deadline = time.monotonic() + seconds
-        with self._yield_lock:
-            outer = self._sleeping
-            self._sleeping = True
-        try:
-            while True:
-                if token is not None and token.is_set():
-                    raise CommandInterrupted(f"{self.name}: command interrupted")
-                self._run_yield_jobs()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return
-                self._work.wait(remaining)
-                self._work.clear()
-        finally:
-            with self._yield_lock:
-                self._sleeping = outer
-            self._run_yield_jobs()
-
-    def _run_yield_jobs(self) -> None:
-        while self._yield_jobs:
-            call, future = self._yield_jobs.popleft()
-            if not future.set_running_or_notify_cancel():
-                continue
-            try:
-                future.set_result(call())
-            except BaseException as err:  # handed to the awaiting coroutine
-                future.set_exception(err)
+        if self.worker.wait(seconds, token):
+            raise CommandInterrupted(f"{self.name}: command interrupted")
 
     async def _call(self, fn: Callable[..., Any], *args: Any) -> Any:
         """Call ``fn``: await it if async, else run it in the worker thread."""
@@ -816,7 +764,7 @@ class MachineHost:
             action.interrupted_by = reason
             action.by_rule = by_rule
         action.token.set()
-        self._work.set()  # wake a callback sleeping in fsm_sleep()
+        self.worker.wake()  # wake a callback sleeping in fsm_sleep()
         action.task.cancel()
         done, _ = await asyncio.wait({action.task}, timeout=SLOW_INTERRUPT)
         if not done:

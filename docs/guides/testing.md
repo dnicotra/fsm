@@ -58,6 +58,19 @@ tree.machine("LAB::Heater")                            # the machine object itse
 
 Prefer waiting for a condition over sleeping: rules and polls run on their own schedule.
 
+To test an interruption, start the long command as a task, act while it runs, then check
+both commands:
+
+```python
+ramp = asyncio.create_task(hv.send("ramp_up"))
+await hv.wait_for("ramping")
+assert await hv.send("ramp_down") == "off"             # did not wait for the ramp
+with pytest.raises(CommandInterrupted):
+    await ramp
+```
+
+([more](commands.md#testing-interruptions)).
+
 ### Fault injection
 
 | call | simulates |
@@ -65,7 +78,8 @@ Prefer waiting for a condition over sleeping: rules and polls run on their own s
 | `await tree.kill("LAB")` | the process hosting domain `LAB` crashes |
 | `await tree.revive("LAB")` | it restarts (fresh machines, new incarnation) |
 | `await tree.disconnect("LAB")` / `tree.reconnect("LAB")` | its network connection drops / comes back |
-| a `Setting` on the machine that drives the simulator | an instrument misbehaving (`sim_runaway`, `sim_leak`) |
+| a `Setting` on the machine that drives the simulator | an instrument misbehaving (`sim_runaway`, `sim_leak`); not while a command runs: a setting write waits for it |
+| changing the simulator object directly (`tree.machine(...).hw.spark_at = 600`) | the same, at any moment |
 | replacing a driver method on `tree.machine(...)` | a driver raising errors |
 
 ## Simulated instruments

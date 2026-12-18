@@ -71,7 +71,8 @@ $ fsm get PSU::PowerSupply.current --json
 ```
 
 A value whose quality is not `ok` is followed by `[error]` or `[stale]`. Large lists are
-abbreviated (`<list 1000x1000>`).
+abbreviated (`<list 1000x1000>`). Events marked `.interrupts()` are listed as
+`ramp_down (interrupts)`.
 
 ## `fsm send`
 
@@ -96,8 +97,10 @@ ramping
 ```
 
 Interrupts the command the machine is running and drops the commands waiting behind it
-(their senders get `CommandInterrupted`); the machine stays in its current state. Rule-fired
-transitions, setting writes and control actions are never interrupted.
+(their senders get `CommandInterrupted`); the machine stays in its current state. Prints
+`nothing to interrupt` when no command was running. Rule-fired transitions, setting writes
+and control actions are never interrupted. See
+[Long commands and interruption](../guides/commands.md#abort).
 
 ## `fsm set`
 

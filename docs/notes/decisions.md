@@ -161,8 +161,11 @@ driver calls still never overlap (D6). A blocking callback that does neither hol
 thread until it returns: the interruption still takes effect at once on the state machine,
 but the next blocking call waits, and a warning is logged.
 
-Callbacks registered by decorator (`@event.on`) are not tracked as user callbacks: rules do
-not interrupt them, interrupting events and `abort` do.
+The worker thread is fsm's own `WorkerThread` (`fsm/worker.py`) rather than a
+`ThreadPoolExecutor`: an executor keeps its queue to itself, and a read queued while a
+callback was between two sleeps would have waited for the whole callback, freezing that
+parameter for the rest of the ramp. It is a daemon thread, so a driver call that never
+returns does not keep the process alive.
 
 ## D16 — large parameter values
 
