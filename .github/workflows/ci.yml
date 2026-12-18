@@ -44,4 +44,5 @@ jobs:
       - name: pytest
         env:
           FSM_CHAOS_SECONDS: "20"
-        run: uv run pytest -q --timeout 300
+        # parallel: the tests mostly wait on timers, so workers overlap well (~3x faster)
+        run: uv run pytest -q --timeout 300 -n auto --dist worksteal

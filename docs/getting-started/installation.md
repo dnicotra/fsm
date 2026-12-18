@@ -89,5 +89,6 @@ You won't need it until [step 3](distributed.md) of the tutorial.
 ```console
 $ pip install uv
 $ uv sync --all-extras --group dev
-$ uv run pytest                    # NATS tests need nats-server on PATH or NATS_SERVER_BIN
+$ uv run pytest -n auto --dist worksteal   # in parallel; NATS tests need nats-server
+                                           # on PATH or NATS_SERVER_BIN
 ```
