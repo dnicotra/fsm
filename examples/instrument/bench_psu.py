@@ -133,8 +133,9 @@ class BenchPSU(DistributedStateMachine, domain="BENCH", name="psu"):
     current = Monitored(float, unit="A", every=0.2, limits=(0, 3))
     v_set = Setting(float, unit="V", range=(0, 30), default=5.0)
 
-    # A rule cannot see a failing reader (its value is *unknown*), so the link has its
-    # own parameter, and rules on it.
+    # A failing reader makes comparisons on its value *unknown* (`voltage.unreliable()`
+    # would see the failure), but going offline and coming back are about the link, not
+    # one reading: the link has its own parameter, and rules on it.
     link_lost = (off.to(offline) | on.to(offline)).when(link.equals("lost"))
     link_back = offline.to(off).when(link.equals("ok"))
 

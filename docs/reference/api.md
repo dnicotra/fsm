@@ -58,7 +58,8 @@ from fsm import (
 
 ::: fsm.params.Param
     options:
-      members: [above, below, between, equals, outside_limits]
+      inherited_members: true
+      members: [above, below, between, equals, outside_limits, unreliable]
 
 ## Rules
 

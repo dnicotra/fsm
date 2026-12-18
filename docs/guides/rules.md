@@ -142,6 +142,34 @@ A rule fires, and a guard passes, **only on a definite true**. So `~vacuum.is_("
 does not trip the HV during the few milliseconds the gauge is `UNKNOWN` — but it does when
 the gauge is `DEAD`, because a dead gauge is definitely not good.
 
+### Failing safe: `unreliable()`
+
+The flip side: a comparison on a reading that **cannot be read** is unknown, so a trip on
+it alone does not fire when its sensor fails. `current.above(2.0)` sees nothing wrong with
+a current reader that raises on every poll. Say what a lost reading should do:
+
+```python
+trip = on.to(fault).when(current.above(2.0) | current.unreliable())   # too high, or blind
+lost = ok.to(alarm).when(chiller.params.temp.unreliable())            # another machine's
+```
+
+`x.unreliable()` is true when the reading cannot be trusted:
+
+| the reading | `x.above(2.0)` | `x.unreliable()` |
+|---|---|---|
+| a good value | true or false | false |
+| not read yet (just after start-up) | unknown | false |
+| its reader raised (quality `error`) | unknown | **true** |
+| its machine is `DEAD` | unknown | **true** |
+| its machine is `UNKNOWN` (resynchronising, usually milliseconds) | unknown | unknown |
+| a child the parent excluded | unknown | false |
+| a parameter the machine does not have (a typo) | unknown | **true** |
+
+So start-ups and reconnections don't trip, and a dead or blind sensor does. A *frozen*
+reading (a driver call that hangs) keeps its last value with quality `ok`, and
+`unreliable()` cannot tell it from a stable one. That is one more reason for hardware
+protection ([below](#interlocks-and-safety)).
+
 ## Hysteresis
 
 Two thresholds keep a state from chattering when a value hovers around one:
@@ -179,11 +207,31 @@ transitions until the next command**. Fix the rules — usually with hysteresis 
 
 ## Interlocks and safety
 
-Rules react within a few milliseconds of the information reaching the machine, and a dead
-process is noticed within three heartbeats. That is good for *operational* interlocks —
-don't start the run without vacuum, ramp down when the chiller stops. It is **not** a
-safety system: anything that protects people or valuable equipment must also be enforced in
-hardware (an interlock loop, a PLC).
+fsm is the **operating layer** of a lab, not its protection. Rules are good for
+*operational* interlocks: don't start the run without vacuum, ramp down when the chiller
+stops, refuse a setting in the wrong state. They react within a few milliseconds of the
+information reaching the machine. But that information comes from software on a PC, and
+there are limits nothing in fsm can remove:
+
+- **a process that dies takes its rules with it**, and cannot act on its hardware. The
+  others notice after three missed heartbeats (3 s by default);
+- **a reading is only as fresh as its poll**: with `every=1.0` a trip can take a second;
+  Python, the OS and the network give no real-time guarantee;
+- **a driver call that hangs** freezes that machine's readings and callbacks;
+- **a normal stop** runs `fsm_shutdown()`; **a crash** runs nothing.
+
+So anything whose failure could hurt someone or break something expensive needs its own
+protection, independent of fsm: the supply's built-in current and voltage limits, the HV
+module's trip, an interlock loop, a PLC, a watchdog relay that drops the output when the
+software stops talking to it. fsm's rules then make the lab convenient and add a second
+line of defence. For each hazard, ask: *what happens if fsm freezes for ten seconds at the
+worst moment?* If the answer is not "nothing bad", that hazard needs hardware protection
+first.
+
+Within that role, make the rules fail safe: join `unreliable()` to protective rules
+([above](#failing-safe-unreliable)), make the initial state the safe one (a restart without
+`fsm_resume()` enters it), and switch things off in `fsm_shutdown()` where a stopped
+program should leave them off ([restarts and shutdown](instruments.md#restarts-and-shutdown)).
 
 ## Without `.when()` as a method
 

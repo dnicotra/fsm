@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`param.unreliable()`** (decision D21): a predicate that is true when a reading cannot
+  be trusted (its reader failed, its machine is DEAD), so that protective rules fail safe:
+  `trip = on.to(fault).when(current.above(2.0) | current.unreliable())`. A comparison alone
+  is unknown on such a reading and does not fire. The HV ramp example's trip uses it; the
+  rules guide documents fsm's role as the operating layer, with hazards protected in
+  hardware.
+
 - **Lifecycle hooks** (decision D19): `fsm_resume()` lets a machine start, after a crash or
   a restart, in the state its hardware is in (without re-running entry callbacks);
   `fsm_shutdown()` leaves the hardware safe on a normal stop (Ctrl+C, `SIGTERM`,

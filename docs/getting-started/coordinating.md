@@ -75,7 +75,8 @@ taken for "all is well".
 !!! warning "Software interlocks are not safety systems"
 
     A rule reacts within a fraction of a second, but it runs in software on a PC. Anything
-    that protects people or expensive equipment must also be enforced in hardware.
+    that protects people or expensive equipment must also be enforced in hardware: fsm is
+    the operating layer, not the protection ([why](../guides/rules.md#interlocks-and-safety)).
 
 ## A coordinator with children
 

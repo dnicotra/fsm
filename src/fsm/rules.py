@@ -310,10 +310,12 @@ class CountExpr:
 
 
 class ParamPredicates:
-    """Mixin providing ``above/below/between/equals/outside_limits`` on parameter refs.
+    """Mixin providing ``above/below/between/equals/outside_limits/unreliable`` on
+    parameter refs.
 
     Subclasses implement :meth:`_read` returning ``(value, quality, limits)``. A value
-    whose quality is not ``ok`` makes the predicate unknown.
+    whose quality is not ``ok`` makes the comparisons unknown; :meth:`unreliable` is what
+    tells it apart.
     """
 
     label: str
@@ -360,6 +362,25 @@ class ParamPredicates:
             return limits is not None and not (limits[0] <= v <= limits[1])
 
         return self._pred(test, "outside_limits()")
+
+    def unreliable(self) -> Predicate:
+        """True when the reading cannot be trusted: its reader failed (quality
+        ``error``), or its machine is DEAD.
+
+        The comparisons are *unknown* on such a reading, so a rule on them does not fire
+        when the sensor fails. Join this predicate to a trip so that it fails safe:
+        ``trip = on.to(fault).when(current.above(2.0) | current.unreliable())`` trips when
+        the current is too high *or* cannot be read.
+
+        False while the value has simply not been read yet (just after start-up), and for
+        an excluded child. Unknown only while a related machine is being resynchronised
+        (``UNKNOWN``, usually milliseconds), so that a reconnection does not trip.
+        """
+        return Lambda(self._unreliable, lambda: f"{self.label}.unreliable()")
+
+    def _unreliable(self, machine: Any) -> Truth:
+        _, quality, _ = self._read(machine)
+        return quality != "ok"
 
 
 class OwnParamRef(ParamPredicates):

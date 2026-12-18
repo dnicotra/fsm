@@ -18,7 +18,7 @@ stateDiagram-v2
     [*] --> off
     off --> ramping : ramp_up
     ramping --> on : ramped (when voltage at target, does not interrupt)
-    ramping --> tripped : trip (when current > 100 µA)
+    ramping --> tripped : trip (when current > 100 µA or unreadable)
     on --> tripped : trip
     ramping --> off : ramp_down (interrupts)
     on --> off : ramp_down (interrupts)
@@ -64,8 +64,10 @@ Things to notice:
   interrupted, the sleep raises `CommandInterrupted` and the loop ends. While it sleeps, the
   machine's `read_voltage()` and `read_current()` run in the same worker thread, so the
   readings stay fresh and driver calls never overlap.
-- **`trip` interrupts the ramp**, as rules do by default. `ramped` ends it with
-  `interrupt=False`: it completes the command's work, so the last step is let to finish.
+- **`trip` interrupts the ramp**, as rules do by default, and **fails safe**: with
+  `| current.unreliable()` it also trips when the current cannot be read. `ramped` ends the
+  ramp with `interrupt=False`: it completes the command's work, so the last step is let to
+  finish.
 - **`ramp_down` is marked `.interrupts()`.** An operator pressing it during a ramp does not
   wait two seconds in line.
 - **The safe state is set where it is entered:** `on_enter_off()` and `on_enter_tripped()`

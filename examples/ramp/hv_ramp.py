@@ -74,8 +74,11 @@ class HVSupply(DistributedStateMachine, domain="HV", name="supply"):
     at_target = predicate(lambda m: m.voltage >= m.target, "voltage at target", uses=["voltage"])
     ramped = ramping.to(on).when(at_target, interrupt=False)
     # Protects the electrode. Rules interrupt commands by default: a trip during the ramp
-    # stops it at once.
-    trip = (ramping.to(tripped) | on.to(tripped)).when(current.above(100))
+    # stops it at once. `unreliable()` makes it fail safe: it also trips when the current
+    # cannot be read (a comparison alone is unknown then, and would not fire).
+    trip = (ramping.to(tripped) | on.to(tripped)).when(
+        current.above(100) | current.unreliable()
+    )
 
     def __init__(self, step: float = 50.0, dwell: float = 0.1) -> None:
         self.hw = SimulatedSupply()

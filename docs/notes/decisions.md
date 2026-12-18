@@ -259,3 +259,24 @@ and its UI on a network of their own. Within that network fsm guards against acc
 - Cross-site protection (D18) keeps web pages from other sites out.
 - The bus: NATS URLs already carry TLS (`tls://`) and credentials (`nats://user:pass@`);
   documented rather than wrapped in options.
+
+## D21 — fsm is the operating layer; rules can fail safe
+
+The owner chose: fsm is the lab's operating layer, and hazards are protected in hardware
+(an instrument's own limits, an interlock loop, a PLC, a watchdog relay). fsm's rules are
+operational interlocks and a second line of defence, never the only one. This is also the
+promise fsm can keep to other labs: a Python process on a PC can die, stall or hang on a
+driver call, and a crash runs no code at all.
+
+What follows from it:
+
+- The three-valued logic stays: a rule never fires on unknown information, which keeps
+  reconnections and start-ups from tripping things.
+- But a lost reading must not be silent, so parameters get `unreliable()`: definitely true
+  when the reader failed (quality `error`), the machine is DEAD, or the parameter does not
+  exist; false while not read yet and for an excluded child; unknown only while a related
+  machine is UNKNOWN. Protective rules join it: `current.above(2) | current.unreliable()`.
+  It cannot detect a reading frozen by a hung driver call (stable values are not
+  re-published), which the docs say.
+- The docs state the role plainly (rules guide, "Interlocks and safety") with a test for
+  each hazard: what happens if fsm freezes for ten seconds at the worst moment?

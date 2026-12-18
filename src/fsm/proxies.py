@@ -580,6 +580,22 @@ class _RelParamRef(ParamPredicates):
         p = proxy.params[self.name]
         return p.value, p.quality, p.limits
 
+    def _unreliable(self, machine: Any) -> bool | None:
+        proxy = self.rel.__get__(machine, type(machine))
+        if getattr(proxy, "excluded", False):
+            return False  # left out of the parent's rules, like is_dead()
+        if proxy.state == UNKNOWN:
+            return None  # resynchronising: neither trust nor distrust yet
+        if proxy.is_dead():
+            return True
+        p = proxy.params[self.name]
+        pv = p._pv
+        if pv is None:
+            return True  # no such parameter on that machine: nothing to trust
+        if pv.omitted:
+            return None  # too large for the snapshot, being fetched
+        return bool(pv.quality != "ok")
+
 
 class _ClassParams:
     def __init__(self, rel: Relationship) -> None:
