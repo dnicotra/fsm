@@ -496,7 +496,8 @@ def watch(
                 last[(n, name)] = (pv.value, pv.quality)
         tree.directory.add_listener(on_change)
         try:
-            await asyncio.wait_for(done.wait(), duration)
+            async with asyncio.timeout(duration):
+                await done.wait()
         except TimeoutError:
             pass
 

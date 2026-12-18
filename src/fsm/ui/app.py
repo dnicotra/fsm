@@ -671,7 +671,8 @@ class UIServers:
         self.local.should_exit = True
         for t in self.tasks:
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(t, 5)
+                async with asyncio.timeout(5):
+                    await t
         await self.bridge.close()
 
 

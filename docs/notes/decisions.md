@@ -145,8 +145,10 @@ state before the command. Now the host runs one **action** at a time (a command,
 cascade of automatic transitions) as a separate task, and its scheduler keeps working while
 the action runs:
 
-- **State publication** follows the engine's configuration: a long callback in the target
-  state is published in the target state.
+- **State publication** follows the engine's configuration while a *command* runs: a long
+  callback in the target state is published in the target state. A rule cascade publishes
+  each transition once it is complete, protective entry callbacks included, so that
+  `tripped` is never shown before `on_enter_tripped()` has made the hardware safe.
 - **Rules interrupt commands** (by default; `.when(p, interrupt=False)` opts out). While a
   command's user callback is running, an automatic transition that becomes enabled in the
   current configuration (guards included) cancels the command, then fires. If the commanded

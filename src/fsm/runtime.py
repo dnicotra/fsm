@@ -277,9 +277,8 @@ class MachineHost:
             return  # not overridden
         self.log("info", "fsm_shutdown()")
         try:
-            await asyncio.wait_for(
-                self._call(machine.fsm_shutdown), max(0.1, deadline - loop.time())
-            )
+            async with asyncio.timeout(max(0.1, deadline - loop.time())):
+                await self._call(machine.fsm_shutdown)
         except TimeoutError:
             self.log("error", f"fsm_shutdown() did not finish within {timeout:g} s")
         except Exception as err:
@@ -688,8 +687,12 @@ class MachineHost:
     async def _worker(self) -> None:
         while True:
             if self._action is not None:
+                # asyncio.timeout, not wait_for: on Python 3.11 wait_for can turn a
+                # cancellation that lands at its timeout into a TimeoutError, and this
+                # loop would then never stop (host.stop() hung, CI's 3.11 job with it)
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._wake.wait(), ACTION_POLL)
+                    async with asyncio.timeout(ACTION_POLL):
+                        await self._wake.wait()
             else:
                 await self._wake.wait()
             self._wake.clear()
@@ -708,8 +711,11 @@ class MachineHost:
         """
         assert self.machine is not None
         action = self._action
-        if action is not None and self.state != action.seen_state:
-            action.seen_state = self.state  # a callback is still running in the new state
+        if action is not None and action.kind == "cmd" and self.state != action.seen_state:
+            # A command's callback is still running in the new state: show that state now.
+            # Not for a rule cascade: its state is published once each transition, with
+            # its protective entry callbacks, is complete.
+            action.seen_state = self.state
             self._flush_pending = True
             self.request_evaluate()
         if self._flush_pending:

@@ -434,7 +434,8 @@ class NatsTransport(Transport):
         await watch.start()
         self._watches.add(watch)
         try:
-            await asyncio.wait_for(watch.synced.wait(), 5.0)
+            async with asyncio.timeout(5.0):
+                await watch.synced.wait()
         except TimeoutError:
             log.warning("KV watch %s: initial values not received in time", pattern)
         return watch

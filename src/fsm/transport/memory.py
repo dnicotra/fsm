@@ -294,7 +294,8 @@ class MemoryTransport(Transport):
             raise TransportTimeout(subject)
         task: asyncio.Future[bytes] = asyncio.ensure_future(server.handler(subject, data))
         try:
-            reply = await asyncio.wait_for(asyncio.shield(task), timeout)
+            async with asyncio.timeout(timeout):
+                reply = await asyncio.shield(task)
         except TimeoutError as err:
             raise TransportTimeout(subject) from err
         if len(reply) > self.bus.max_payload:

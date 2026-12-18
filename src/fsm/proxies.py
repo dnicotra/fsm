@@ -244,7 +244,8 @@ class RemoteMachine:
     async def wait_ready(self, timeout: float = SNAPSHOT_TIMEOUT * 2) -> None:
         """Wait until the first snapshot (or a DEAD verdict) is in."""
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._ready.wait(), timeout)
+            async with asyncio.timeout(timeout):  # not wait_for: see MachineHost._worker
+                await self._ready.wait()
 
     # -- resync -------------------------------------------------------------------------
 
@@ -1064,7 +1065,8 @@ class MachineHandle(_CommandingProxy):
 
         self.remote.add_listener(listener)
         try:
-            await asyncio.wait_for(fired.wait(), timeout)
+            async with asyncio.timeout(timeout):
+                await fired.wait()
         except TimeoutError:
             raise TimeoutError(
                 f"{self.name} did not reach {states} within {timeout} s (is {self.state})"

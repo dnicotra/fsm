@@ -27,6 +27,7 @@ jobs:
     # often are) runs the in-process tests.
     name: test (${{ matrix.python-version }}${{ matrix.full && ', full' || '' }}${{ matrix.os == 'windows-latest' && ', windows' || '' }})
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    timeout-minutes: 15  # a hang must not burn the 6-hour default
     strategy:
       fail-fast: false
       matrix:

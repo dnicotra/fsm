@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed: on Python 3.11, stopping a machine while a command ran could hang forever
+  (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
+  scheduler's polling loop ignored); CI's 3.11 job hung since the scheduler was added. The
+  library now uses `asyncio.timeout` throughout, and a test keeps `wait_for` out. CI test
+  jobs time out after 15 minutes.
+- Fixed: a rule-fired transition's new state could be published before its entry callbacks
+  had run (observers saw `tripped` before `on_enter_tripped()` had dropped the output);
+  rule cascades now publish each transition once it is complete.
+
 - **Immediate settings** (decision D22): `Setting(..., immediate=True)` is written at once
   even while a command runs (a ramp rate, a setpoint during a cool-down), still validated
   against the current state and written through the worker thread; other settings keep
