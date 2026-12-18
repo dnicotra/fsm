@@ -11,7 +11,10 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import inspect
 import logging
+import threading
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
@@ -28,6 +31,7 @@ from ._compat import (
     label_predicate_guards,
     make_offloaded,
 )
+from .errors import CommandInterrupted
 from .params import Param, param_state
 from .proxies import (
     ChildProxy,
@@ -259,7 +263,6 @@ def publish_param(
         )
     if not changed:
         return False
-    import time
 
     if large:
         st.value, st.packed, st.packed_only = None, packed, True
@@ -318,22 +321,27 @@ class DistributedMeta(StateMachineMetaclass):
             params.update(getattr(base, "fsm_params", {}))
             rels.update(getattr(base, "fsm_relationships", {}))
         rules: list[Rule] = list(getattr(cls, "fsm_rules", []))
+        interrupting: set[str] = set(getattr(cls, "fsm_interrupting", ()))
         order = len(rules)
         for key, value in namespace.items():
             if isinstance(value, Param):
                 params[key] = value
             elif isinstance(value, Relationship):
                 rels[key] = value
-            elif isinstance(value, WhenTransitionList) and value.fsm_when is not None:
-                rules.append(
-                    Rule(
-                        event=key,
-                        sources=frozenset(t.source.id for t in value.transitions),
-                        predicate=value.fsm_when,
-                        order=order,
+            elif isinstance(value, WhenTransitionList):
+                if value.fsm_interrupts:
+                    interrupting.add(key)
+                for part in value.fsm_parts:
+                    rules.append(
+                        Rule(
+                            event=key,
+                            sources=frozenset(t.source.id for t in part.transitions),
+                            predicate=part.predicate,
+                            order=order,
+                            interrupt=part.interrupt,
+                        )
                     )
-                )
-                order += 1
+                    order += 1
         for attr in list(params) + list(rels):
             if attr in namespace and hasattr(StateMachine, attr):
                 raise InvalidDefinition(
@@ -342,6 +350,7 @@ class DistributedMeta(StateMachineMetaclass):
         cls.fsm_params = params
         cls.fsm_relationships = rels
         cls.fsm_rules = rules
+        cls.fsm_interrupting = frozenset(interrupting)
         registry.register(cls)  # type: ignore[arg-type]
 
 
@@ -363,6 +372,8 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     fsm_params: ClassVar[dict[str, Param[Any]]] = {}
     fsm_relationships: ClassVar[dict[str, Relationship]] = {}
     fsm_rules: ClassVar[list[Rule]] = []
+    fsm_interrupting: ClassVar[frozenset[str]] = frozenset()
+    """Events marked ``.interrupts()``."""
 
     def __init_subclass__(
         cls, domain: str | None = None, name: str | None = None, **kwargs: Any
@@ -384,14 +395,49 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         hosting = _HOSTING.get()
         if hosting is not None:
             self.__dict__["_fsm_binding"] = MachineBinding(self, hosting.host, hosting.name)
-            for attr in action_callback_names(type(self)):
+            host = hosting.host
+            for attr in action_callback_names(type(self), include_async=True):
                 if attr in self.__dict__:
                     continue
                 method = getattr(self, attr)
-                self.__dict__[attr] = make_offloaded(method, self.run_blocking)
+                self.__dict__[attr] = make_offloaded(method, host.run_callback)
+            if not args and "model" not in kwargs:
+                model = _resume_model(self, host, kwargs.get("state_field", "state"))
+                if model is not None:
+                    kwargs["model"] = model
         else:
             binding(self)
         super().__init__(*args, **kwargs)
+
+    # -- lifecycle hooks (override them) --------------------------------------------------
+
+    def fsm_resume(self) -> str | None:
+        """Override to start a hosted machine in the state its hardware is in.
+
+        Called once, while the machine is constructed — after your ``__init__`` opened the
+        instrument, from ``super().__init__()`` — so it must be a plain ``def`` (it may
+        block). Return the id of the state to start in (``"on"``), or ``None`` for the
+        initial state. A resumed machine starts in that state **without** running its
+        entry callbacks: the hardware is already there. If it raises, or returns an
+        unknown state, the machine starts in its initial state and the error is logged.
+
+        The default returns ``None``: the machine starts in its initial state and runs its
+        entry callbacks, as on a first start. Not called outside a runtime.
+        """
+        return None
+
+    def fsm_shutdown(self) -> Any:
+        """Override to leave the hardware in a safe state when the process stops normally
+        (Ctrl+C, ``SIGTERM``, closing the tree).
+
+        Called once, after the machine stopped taking commands, its running command was
+        interrupted and its polling stopped; a plain ``def`` runs in the worker thread, an
+        ``async def`` on the event loop. It does not change the state (nobody would see
+        it): call the driver directly. The runtime waits for it up to its
+        ``shutdown_timeout`` (10 s by default). Not called after a crash, nor outside a
+        runtime. The default does nothing.
+        """
+        return None
 
     # -- public helpers -------------------------------------------------------------------
 
@@ -409,6 +455,36 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     def state_name(self) -> str:
         """Published form of the current configuration (comma-joined state ids)."""
         return ",".join(s.id for s in self.configuration)
+
+    @property
+    def fsm_interrupted(self) -> bool:
+        """Whether the command whose callback is running has been interrupted.
+
+        A blocking (synchronous) callback runs in the worker thread and cannot be cut
+        short from outside: a long one should check this flag between steps, or wait
+        with :meth:`fsm_sleep`, and return early. Always ``False`` outside a command.
+        """
+        token = _INTERRUPT.get()
+        return token is not None and token.is_set()
+
+    def fsm_sleep(self, seconds: float) -> None:
+        """Sleep in a blocking callback, waking at once if the command is interrupted.
+
+        Raises :class:`~fsm.errors.CommandInterrupted` when interrupted. Use it instead of
+        ``time.sleep`` in long synchronous callbacks (ramps, settling waits) so that an
+        interruption takes effect without waiting for the sleep to end. In ``async``
+        callbacks use ``asyncio.sleep``: they are cancelled directly.
+        """
+        token = _INTERRUPT.get()
+        host = binding(self).host
+        if host is not None and host.on_worker_thread():
+            host.sleep_in_thread(seconds, token)  # serves parameter reads meanwhile
+            return
+        if token is None:
+            time.sleep(seconds)
+            return
+        if token.wait(seconds):
+            raise CommandInterrupted(f"{self.fsm_name}: command interrupted")
 
     async def run_blocking(self, fn: Callable[..., R], *args: Any, **kwargs: Any) -> R:
         """Run blocking ``fn(*args, **kwargs)`` in this machine's worker thread
@@ -428,6 +504,48 @@ def _check_token(value: str, what: str) -> None:
         or not value.isprintable()
     ):
         raise ValueError(f"invalid {what} {value!r}: no dots, spaces, ':', '*', '>' or leading '_'")
+
+
+_INTERRUPT: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "fsm_interrupt", default=None
+)
+"""Interrupt flag of the command being run in this context (task or worker thread)."""
+
+
+def set_interrupt_token(token: threading.Event | None) -> None:
+    """Bind the interrupt flag read by ``fsm_interrupted``/``fsm_sleep`` in this context."""
+    _INTERRUPT.set(token)
+
+
+def _resume_model(machine: DistributedStateMachine, host: MachineHost, field: str) -> Any:
+    """Ask ``machine.fsm_resume()`` where to start; a python-statemachine model already in
+    that state (the library then skips the initial entry), or ``None``."""
+    cls = type(machine)
+    hook = cls.fsm_resume
+    if hook is DistributedStateMachine.fsm_resume:
+        return None
+    if inspect.iscoroutinefunction(hook):
+        raise TypeError(f"{cls.__name__}.fsm_resume() must be a plain def (it runs in __init__)")
+    try:
+        state_id = machine.fsm_resume()
+    except Exception as err:
+        host.log("error", f"fsm_resume() failed ({type(err).__name__}: {err}); initial state")
+        return None
+    if state_id is None:
+        return None
+    state = next((s for s in cls.states_map.values() if s.id == state_id), None)
+    if state is None or state.parent is not None or not state.is_atomic:
+        host.log(
+            "error",
+            f"fsm_resume() returned {state_id!r}, not a top-level atomic state; initial state",
+        )
+        return None
+    from statemachine.model import Model
+
+    model = Model()  # type: ignore[no-untyped-call]
+    setattr(model, field, state.value)
+    host.resumed = True
+    return model
 
 
 def hosting(host: MachineHost, name: str) -> contextvars.Token[_Hosting | None]:

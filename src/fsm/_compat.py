@@ -1,10 +1,10 @@
 """Every python-statemachine workaround lives here (see docs/notes/statemachine-api.md).
 
-1. ``.when()`` on transitions: the library offers no hook to add methods to the
-   ``TransitionList`` objects created by ``State.to``. :class:`StateNamespace` (the class
-   body namespace of a ``DistributedStateMachine``) re-classes each plain ``State``
-   assigned in the body to :class:`DistState`, whose builders return
-   :class:`WhenTransitionList`. No library code is modified.
+1. ``.when()`` and ``.interrupts()`` on transitions: the library offers no hook to add
+   methods to the ``TransitionList`` objects created by ``State.to``.
+   :class:`StateNamespace` (the class body namespace of a ``DistributedStateMachine``)
+   re-classes each plain ``State`` assigned in the body to :class:`DistState`, whose
+   builders return :class:`WhenTransitionList`. No library code is modified.
 2. Predicate objects as ``cond=`` callables: the library expects function-like objects
    (``__name__``, ``__qualname__``, ``__code__``); :class:`FunctionLike` provides them.
 3. Finding which instance attributes the library will call as actions, so the runtime can
@@ -12,6 +12,8 @@
    the class' callback specs, which are not public API.
 4. Readable names for predicate guards in diagrams (:func:`label_predicate_guards`), also
    through the callback specs.
+5. Guard-aware enabled events from inside the event loop (:func:`enabled_event_ids`),
+   through the engine.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from __future__ import annotations
 import inspect
 import itertools
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from statemachine import State
@@ -31,44 +34,103 @@ __all__ = [
     "DistState",
     "FunctionLike",
     "StateNamespace",
+    "WhenPart",
     "WhenTransitionList",
     "action_callback_names",
+    "enabled_event_ids",
+    "interrupts",
     "when",
 ]
 
 
+@dataclass(frozen=True)
+class WhenPart:
+    """One automatic part of an event: ``transitions`` fire when ``predicate`` holds."""
+
+    transitions: tuple[Any, ...]
+    predicate: Predicate
+    interrupt: bool = True
+
+
 class WhenTransitionList(TransitionList):
-    """A ``TransitionList`` that can be marked automatic with :meth:`when`."""
+    """A ``TransitionList`` that can be marked automatic with :meth:`when` and
+    interrupting with :meth:`interrupts`.
 
-    fsm_when: Predicate | None = None
+    Both marks survive ``|``: ``a.to(x).when(p) | b.to(x)`` makes only ``a -> x``
+    automatic, and ``a.to(x).when(p) | b.to(x).when(q)`` gives each source its own
+    predicate.
+    """
 
-    def when(self, predicate: Predicate) -> WhenTransitionList:
+    fsm_parts: tuple[WhenPart, ...] = ()
+    fsm_interrupts: bool = False
+
+    @property
+    def fsm_when(self) -> Predicate | None:
+        """The predicate of the first automatic part (``None`` if not automatic)."""
+        return self.fsm_parts[0].predicate if self.fsm_parts else None
+
+    def when(self, predicate: Predicate, *, interrupt: bool = True) -> WhenTransitionList:
         """Fire these transitions automatically whenever ``predicate`` holds while the
-        machine is in one of their source states. Returns ``self``."""
+        machine is in one of their source states. Returns ``self``.
+
+        With ``interrupt`` (the default) the rule also interrupts a command whose
+        callbacks are still running when the rule becomes enabled; ``interrupt=False``
+        lets the command finish first.
+        """
         from .rules import Predicate as _Predicate
 
         if not isinstance(predicate, _Predicate):
             raise TypeError(f".when() expects a predicate, got {predicate!r}")
-        self.fsm_when = predicate
+        self.fsm_parts = (WhenPart(tuple(self.transitions), predicate, interrupt),)
+        return self
+
+    def interrupts(self) -> WhenTransitionList:
+        """Make this event *interrupting*: sent as a command while another command's
+        callbacks are still running, it does not wait in line but interrupts that
+        command (if the event is allowed in the machine's current state). Typical for
+        ``stop``, ``abort`` or ``emergency_off``. Returns ``self``."""
+        self.fsm_interrupts = True
         return self
 
     def __or__(self, other: Any) -> WhenTransitionList:
         result = WhenTransitionList(self.transitions)
         result.add_transitions(other)
+        result.fsm_parts = self.fsm_parts + tuple(getattr(other, "fsm_parts", ()))
+        result.fsm_interrupts = self.fsm_interrupts or bool(getattr(other, "fsm_interrupts", False))
         return result
 
 
-def when(transitions: TransitionList, predicate: Predicate) -> WhenTransitionList:
-    """Function form of ``.when()``: ``trip = when(on.to(fault), current.above(2))``.
-
-    Works on any ``TransitionList``, including ones built inside nested state bodies.
-    """
-    wtl = (
+def _as_when_list(transitions: TransitionList) -> WhenTransitionList:
+    return (
         transitions
         if isinstance(transitions, WhenTransitionList)
         else WhenTransitionList(transitions.transitions)
     )
-    return wtl.when(predicate)
+
+
+def when(
+    transitions: TransitionList, predicate: Predicate, *, interrupt: bool = True
+) -> WhenTransitionList:
+    """Function form of ``.when()``: ``trip = when(on.to(fault), current.above(2))``.
+
+    Works on any ``TransitionList``, including ones built inside nested state bodies.
+    """
+    return _as_when_list(transitions).when(predicate, interrupt=interrupt)
+
+
+def interrupts(transitions: TransitionList) -> WhenTransitionList:
+    """Function form of ``.interrupts()``: ``stop = interrupts(on.to(off))``."""
+    return _as_when_list(transitions).interrupts()
+
+
+async def enabled_event_ids(machine: Any) -> set[str]:
+    """Ids of the events enabled in the machine's current configuration, guards
+    (``cond``/``unless``) included. Uses the engine directly: the public
+    ``enabled_events()`` cannot be awaited from a running event loop."""
+    result = machine._engine.enabled_events()
+    if inspect.isawaitable(result):
+        result = await result
+    return {ev.id for ev in result}
 
 
 class _WhenBuilder:
@@ -165,29 +227,41 @@ def label_predicate_guards(cls: type) -> None:
                 spec.attr_name = spec.func.describe()
 
 
-def action_callback_names(cls: type) -> list[str]:
-    """Names of synchronous methods of ``cls`` that the library will call as actions
-    (enter/exit/before/on/after/validators), resolved by name.
+def action_callback_names(cls: type, *, include_async: bool = False) -> list[str]:
+    """Names of methods of ``cls`` that the library will call as actions
+    (enter/exit/before/on/after/validators), resolved by name: the synchronous ones, and
+    with ``include_async`` the ``async def`` ones too.
 
     Guards (``cond``/``unless``) are not included: they must stay quick and synchronous.
     """
+    from statemachine.callbacks import SpecReference
+
     names: set[str] = set()
     for specs in _all_spec_lists(cls):
         for spec in specs:
             if spec.group.name not in _ACTION_GROUPS:
                 continue
+            if spec.reference is not SpecReference.NAME:
+                # Attached as a callable (``@event.on`` decorators, ``on=func``): the
+                # library calls that function object, not the attribute; an instance
+                # attribute of the same name would replace it and break the call.
+                continue
             name = spec.attr_name
             if not isinstance(name, str) or not name:
                 continue
             func = inspect.getattr_static(cls, name, None)
-            if inspect.isfunction(func) and not inspect.iscoroutinefunction(func):
+            if inspect.isfunction(func) and (
+                include_async or not inspect.iscoroutinefunction(func)
+            ):
                 names.add(name)
     return sorted(names)
 
 
 def make_offloaded(method: Callable[..., Any], runner: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap bound sync ``method`` into an async function with the same signature that
-    executes it through ``runner(fn, *args, **kwargs)`` (an awaitable thread-pool call)."""
+    """Wrap bound ``method`` into an async function with the same signature that runs it
+    through ``runner(fn, *args, **kwargs)``: for a sync method an awaitable thread-pool
+    call, for an async one a wrapper that awaits it (the runtime uses both to know when a
+    user callback is running)."""
 
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         return await runner(method, *args, **kwargs)

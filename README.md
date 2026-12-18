@@ -130,6 +130,9 @@ $ python examples/lab/drive.py nats://127.0.0.1:4222    # against the processes 
   `.is_()`, `.send()`, `.params.x.value`, `.params.x.set()`.
 - **Rules**: `.when(predicate)` makes a transition automatic; predicates compose with
   `| & ~`, work as `cond=` guards too, and never fire on stale information.
+- **Interruptible commands**: a long command doesn't freeze its machine. Rules keep
+  running and interrupt it (a trip in the middle of a ramp), `stop = (...).interrupts()`
+  doesn't wait in line, and `abort` cuts it short.
 - **Parameters belong to machines**: `Monitored` (polled), `Setting` (validated writes).
 - **Robust distribution**: heartbeats, `DEAD`/`UNKNOWN`, sequence numbers, snapshot
   resync, reconnection — tested by a chaos test that kills processes and cuts the network.
@@ -156,6 +159,7 @@ The full documentation is at **<https://dnicotra.github.io/fsm/>**:
 |---|---|
 | [`examples/hello`](examples/hello/heater.py) | the basics: states, a reading, a setting, a rule |
 | [`examples/interlock`](examples/interlock/vacuum_hv.py) | a vacuum/HV interlock across two domains |
+| [`examples/ramp`](examples/ramp/hv_ramp.py) | a long ramp that a trip, `ramp_down` or `abort` interrupts |
 | [`examples/crate`](examples/crate/crate.py) | 16 HV channels coordinated with `Children` |
 | [`examples/instrument`](examples/instrument/bench_psu.py) | a SCPI instrument on a serial port |
 | [`examples/daq`](examples/daq/daq_machine.py) | wrapping a separate DAQ process |
@@ -167,6 +171,8 @@ To build the documentation locally: `uv run --only-group docs mkdocs serve`.
 
 ```console
 $ uv sync --all-extras --group dev      # or: pip install -e ".[all]" pytest pytest-asyncio ...
-$ uv run pytest                         # NATS tests need nats-server on PATH (or NATS_SERVER_BIN)
+$ uv run pytest -n auto --dist worksteal  # in parallel (--slow adds the chaos test);
+                                          # NATS tests need nats-server on PATH
+                                          # (or NATS_SERVER_BIN)
 $ uv run ruff check src tests examples && uv run mypy
 ```

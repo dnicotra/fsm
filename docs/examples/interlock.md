@@ -5,7 +5,8 @@ the vacuum is good and trips by itself when it is lost — or when the gauge's p
 [`examples/interlock/vacuum_hv.py`](https://github.com/dnicotra/fsm/blob/main/examples/interlock/vacuum_hv.py)
 
 **Shows:** `Peer`, a predicate used both as a guard (`cond=`) and as a rule (`.when()`),
-`~` on a stale-aware predicate, hysteresis with two thresholds, `name=`, `tree.kill()`.
+`~` on a stale-aware predicate, hysteresis with two thresholds, `name=`, `tree.kill()`,
+an interrupting `ramp_down`.
 
 ```mermaid
 stateDiagram-v2

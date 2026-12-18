@@ -8,7 +8,7 @@
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/fsm.js" defer></script>
 </head>
-<body class="{{ 'sm-local' if local else 'sm-overview-page' }}">
+<body class="{{ 'sm-local' if local else 'sm-overview-page' }}"{% if token %} hx-headers='{"X-FSM-Token": "{{ token }}"}'{% endif %}>
 <header class="sm-top">
   <a class="sm-brand" href="{{ '/local' if local else '/' }}">{{ title }}</a>
   <nav>

@@ -59,9 +59,45 @@ predicate (a missing `~`).
 ## Commands time out (`CommandTimeout`)
 
 The machine did not answer within `timeout` (5 s by default). Usually a callback is slow —
-a blocking driver call, a long `sleep`. The transition still completes. Pass `timeout=` for
-the occasional slow command, or model long operations as
+a blocking driver call, a long `sleep` — or the command waited in line behind a slow one.
+The command still runs to its end; `abort` stops it. Pass `timeout=` for the occasional
+slow command, or model long operations as
 [transitional states](rules.md#transitional-states).
+
+## `CommandInterrupted`
+
+The command started, but its callbacks were cut short: a rule became enabled before it
+reached its target state, an event marked `.interrupts()` arrived (the message names it and
+its sender), or somebody sent `abort` ("aborted by ... before it ran" if it was still
+waiting). The machine is in the state the message names; what the callbacks had already
+done is not undone. See [Long commands and interruption](commands.md).
+
+## A command was cut short by a rule
+
+Rules interrupt commands by default. A rule that *completes* the command's work (a "done"
+or "all on" rule) can end its callback before it has finished: give that rule
+`.when(..., interrupt=False)`.
+
+## "a blocking callback is still running in the worker thread"
+
+A command was interrupted, but its blocking callback did not stop: it uses `time.sleep()`
+or a long driver call. Until it returns, the machine's other blocking calls wait — including
+the new state's callbacks (the hardware does not follow the state) and the readings. Wait
+with `self.fsm_sleep()`, or check `self.fsm_interrupted` between steps
+([details](commands.md#blocking-callbacks)).
+
+## "still running 1 s after being interrupted"
+
+An `async` callback did not stop when it was interrupted: it catches `CancelledError`
+(a bare `except:` or `except BaseException:`) and carries on. Let `CancelledError`
+propagate; use `finally:` for cleanup.
+
+## `stop` waits for the running command
+
+Only events marked `.interrupts()` interrupt a running command:
+`stop = (ramping.to(off) | on.to(off)).interrupts()`. An interrupting event that is not
+allowed in the current state also waits (and then runs first). And nothing interrupts a
+rule-fired transition, a setting write or a control action.
 
 ## `NotOwner`
 
@@ -80,6 +116,26 @@ data out of band — see [Parameters](parameters.md#large-values) and
 The browser's WebSocket to the runtime failed — the dot in the top-right corner turns red.
 Check that the page is served by a running `fsm run --ui` and that nothing (a proxy) blocks
 WebSockets.
+
+## `403 forbidden: cross-site request`
+
+The UI refused a WebSocket or a post whose `Origin` is not the address the UI is served
+at. If it came from a page you trust, the page is reached through another name: a reverse
+proxy that rewrites `Host`, typically. Allow the public origin with
+`--ui-origin https://lab.example.org`, or keep the `Host` header in the proxy. See
+[Deployment](deployment.md#security).
+
+## `403 forbidden: the local view only answers to 127.0.0.1 / localhost`
+
+The local view was opened through a host name other than `127.0.0.1`, `localhost` or
+`[::1]` — a name in `/etc/hosts`, say. Use one of those three (through an SSH tunnel from
+another PC: `ssh -L 8081:127.0.0.1:8081 daq-pc`, then `http://localhost:8081/local`).
+
+## `403 forbidden: missing or wrong CSRF token`
+
+A post to the local view did not carry the token of its page: a page cached from before
+the process restarted (reload it), or a script posting to `/local/action` (use
+`fsm` commands or the Python API instead).
 
 ## "event loop lag" warnings
 

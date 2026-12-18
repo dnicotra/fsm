@@ -68,7 +68,8 @@ class Crate(DistributedStateMachine, domain="CRATE", name="crate"):
     chans = Children("HV::ch{00..15}")  # 16 machines: HV::ch00 ... HV::ch15
 
     power_on = off.to(ramping)
-    power_off = ramping.to(off) | on.to(off) | partial.to(off) | fault.to(off)
+    # interrupting: pressed while power_on is still switching channels on, it doesn't wait
+    power_off = (ramping.to(off) | on.to(off) | partial.to(off) | fault.to(off)).interrupts()
 
     # Rules read the group as a whole. Excluded channels are left out of every aggregate.
     all_on = ramping.to(on).when(chans.all("on"))

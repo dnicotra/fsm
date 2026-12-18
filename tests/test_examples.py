@@ -23,6 +23,15 @@ EXAMPLES = {
         "vacuum lost -> HV tripped",
         "gauge DEAD -> HV tripped",
     ],
+    "ramp/hv_ramp.py": [
+        "ramp_up -> ramping",
+        "on at 1000 V",
+        "ramp_down during the ramp -> off",
+        "ramp_up raised CommandInterrupted",
+        "spark -> tripped: the ramp stopped at 600 V, output 0 V",
+        "abort -> True",
+        "held in ramping at",
+    ],
     "crate/crate.py": [
         "crate on | 16 on",
         "ch03 tripped -> crate partial",
@@ -35,6 +44,8 @@ EXAMPLES = {
         "output on: 12.0 V, 1.5 A",
         "state offline | voltage: error - OSError: write failed: device disconnected",
         "link back -> state off",
+        "after a crash and a restart -> state on (resumed from OUTP?)",
+        "stopped normally -> output off",
     ],
     "daq/daq_machine.py": [
         "ready",
@@ -68,6 +79,7 @@ MACHINE_FILES = [
     "hello/heater.py",
     "interlock/vacuum_hv.py",
     "crate/crate.py",
+    "ramp/hv_ramp.py",
     "instrument/bench_psu.py",
     "daq/daq_machine.py",
     "lab/lab.py",

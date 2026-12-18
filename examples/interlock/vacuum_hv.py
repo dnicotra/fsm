@@ -79,7 +79,7 @@ class HighVoltage(DistributedStateMachine, domain="HV", name="supply"):
 
     # a guard: refused unless the vacuum is good right now
     ramp_up = off.to(ramping, cond=vacuum.is_("good"))
-    ramp_down = ramping.to(off) | on.to(off)
+    ramp_down = (ramping.to(off) | on.to(off)).interrupts()  # never waits for another command
     reset = tripped.to(off)
 
     voltage = Monitored(float, unit="V", every=0.1)

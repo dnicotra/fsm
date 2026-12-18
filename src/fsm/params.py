@@ -300,6 +300,11 @@ class Setting(Param[T]):
     ``choices`` from an Enum/Literal type, ``allowed_in`` states) and then passed to
     ``write_<name>(value)``. If ``read_<name>()`` exists and ``every`` is set, the actual
     value is also polled back.
+
+    A write is a command: it waits for a command that is running. With ``immediate=True``
+    it does not: it is validated against the current state and written at once, while
+    the command goes on (and reads the new value the next time it looks). For values
+    meant to be adjusted live: a ramp rate, a setpoint during a cool-down, a soft limit.
     """
 
     kind = "setting"
@@ -316,6 +321,7 @@ class Setting(Param[T]):
         every: float | None = None,
         deadband: float | None = None,
         default: Any = None,
+        immediate: bool = False,
     ) -> None:
         super().__init__(
             type_,
@@ -328,6 +334,7 @@ class Setting(Param[T]):
         )
         self.range = range
         self.allowed_in = list(allowed_in) if allowed_in is not None else None
+        self.immediate = immediate
 
     def validate(self, value: Any, active_states: set[str]) -> Any:
         """Full owner-side validation; returns the coerced value.
@@ -353,6 +360,7 @@ class Setting(Param[T]):
         m = super().meta()
         m.range = self.range
         m.allowed_in = self.allowed_in
+        m.immediate = self.immediate
         return m
 
 

@@ -3,8 +3,12 @@ publishes heartbeats, and runs blocking driver calls in worker threads.
 
 Each hosted machine has a :class:`MachineHost` with:
 
-* a FIFO job queue processed by a single task, so commands to one machine run strictly in
-  order and never interleave with rule evaluation;
+* a scheduler task that runs one *action* at a time (a command, or a cascade of automatic
+  transitions), so commands to one machine run in order and never interleave with each
+  other or with rule firings. While a command's callbacks run, the scheduler keeps
+  publishing state changes and evaluating rules: an automatic transition that becomes
+  enabled, an event marked ``.interrupts()`` or an ``abort`` interrupts the command
+  (decision D17);
 * an outbox that publishes state and parameter messages in sequence order;
 * a single worker thread for its blocking calls (one instrument, one thread), so a slow
   driver never stalls the event loop or other machines.
@@ -15,17 +19,20 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import contextvars
 import functools
 import inspect
 import logging
 import socket
+import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from ._compat import enabled_event_ids
 from .errors import (
+    CommandInterrupted,
     CommandRejected,
     NotOwner,
     PayloadTooLarge,
@@ -41,6 +48,7 @@ from .machine import (
     end_hosting,
     hosting,
     publish_param,
+    set_interrupt_token,
 )
 from .messages import (
     LARGE_VALUE,
@@ -65,6 +73,7 @@ from .messages import (
 from .params import Setting, param_state
 from .proxies import Directory, RemoteMachine, rpc_subject, split_name, subject_base
 from .rules import Rule, RuleEngine
+from .worker import WorkerThread
 
 if TYPE_CHECKING:
     from .ownership import Ownership
@@ -91,9 +100,35 @@ class ParameterChange:
 
 @dataclass
 class _Job:
-    kind: Literal["cmd", "eval", "flush"]
-    cmd: CommandMsg | None = None
-    future: asyncio.Future[CommandReply] | None = None
+    """A command waiting to run, and the future its reply goes to."""
+
+    cmd: CommandMsg
+    future: asyncio.Future[CommandReply]
+
+
+@dataclass
+class _Action:
+    """What the machine is doing right now: one command, or one cascade of rules."""
+
+    kind: Literal["cmd", "rules"]
+    job: _Job | None
+    token: threading.Event
+    """Set when the action is interrupted (read by ``fsm_interrupted``/``fsm_sleep``)."""
+    before: Any
+    """The machine's configuration when the action started."""
+    seen_state: str
+    interruptible: bool
+    started: float = field(default_factory=time.monotonic)
+    task: asyncio.Task[None] | None = None
+    interrupted_by: str | None = None
+    by_rule: bool = False
+
+
+ACTION_POLL = 0.05
+"""While an action runs, how often the scheduler checks for a changed state (s)."""
+
+SLOW_INTERRUPT = 1.0
+"""An interrupted action still running after this long gets a warning (s)."""
 
 
 @dataclass
@@ -132,7 +167,7 @@ class MachineHost:
         self.domain, self.short = split_name(self.name)
         self.cls = spec.cls
         self.machine: DistributedStateMachine | None = None
-        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"fsm-{self.short}")
+        self.worker = WorkerThread(f"fsm-{self.short}")
         self.seq = 0
         self.excluded: set[str] = set()
         self.manual = False
@@ -140,10 +175,15 @@ class MachineHost:
         self.last_rule_error: str | None = None
         self.rule_errors: list[str] = []
         self.local_log: collections.deque[LogRecord] = collections.deque(maxlen=500)
-        self._queue: asyncio.Queue[_Job] = asyncio.Queue()
+        self._commands: collections.deque[_Job] = collections.deque()
+        self._urgent: collections.deque[_Job] = collections.deque()
+        self._wake = asyncio.Event()
+        self._action: _Action | None = None
         self._eval_pending = False
         self._flush_pending = False
-        self._in_job = False
+        self._callback_depth = 0
+        self._immediate: set[asyncio.Task[None]] = set()
+        self._immediate_lock = asyncio.Lock()  # immediate writes stay in arrival order
         self.rules_halted = False
         self._transitions: list[_Transition] = []
         self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
@@ -154,6 +194,8 @@ class MachineHost:
         self._last_published: tuple[Any, ...] | None = None
         self._meta: MachineMeta | None = None
         self.started = False
+        self.resumed = False
+        """Whether ``fsm_resume()`` chose the start state (set during construction)."""
         self.loop: asyncio.AbstractEventLoop | None = None
 
     # -- construction -----------------------------------------------------------------
@@ -190,7 +232,8 @@ class MachineHost:
         for name in self.cls.fsm_params:
             self._start_poll(name)
         self.started = True
-        self.log("info", f"started in state {self.machine.state_name}")
+        how = "resumed by fsm_resume()" if self.resumed else "initial state"
+        self.log("info", f"started in state {self.machine.state_name} ({how})")
 
     def connect_relationships(self) -> None:
         """Track every related machine and re-evaluate rules when one changes."""
@@ -204,6 +247,43 @@ class MachineHost:
                     self.runtime.announce_parent(n, self.name)
         self.request_evaluate()
 
+    async def shut_down(self, timeout: float) -> None:
+        """Graceful part of a stop: stop serving commands, interrupt the running command
+        (a running rule cascade may finish), stop polling, then call the machine's
+        ``fsm_shutdown()`` hook, all within ``timeout`` seconds."""
+        machine = self.machine
+        if machine is None or not self.started:
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        for sub in self._subs:
+            with contextlib.suppress(TransportError):
+                await sub.unsubscribe()
+        self._subs.clear()
+        if self._action is not None and self._action.interruptible:
+            await self._interrupt("shutdown")
+        action = self._action
+        if action is not None and action.task is not None:
+            await asyncio.wait({action.task}, timeout=max(0.0, deadline - loop.time()))
+        self.started = False  # no more rule evaluations
+        polls = list(self._poll_tasks.values())
+        for task in polls:
+            task.cancel()
+        for task in polls:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._poll_tasks.clear()
+        if type(machine).fsm_shutdown is DistributedStateMachine.fsm_shutdown:
+            return  # not overridden
+        self.log("info", "fsm_shutdown()")
+        try:
+            async with asyncio.timeout(max(0.1, deadline - loop.time())):
+                await self._call(machine.fsm_shutdown)
+        except TimeoutError:
+            self.log("error", f"fsm_shutdown() did not finish within {timeout:g} s")
+        except Exception as err:
+            self.log("error", f"fsm_shutdown() failed: {type(err).__name__}: {err}")
+
     async def stop(self) -> None:
         """Stop everything this host runs (the machine object is dropped)."""
         self.started = False
@@ -213,7 +293,10 @@ class MachineHost:
             with contextlib.suppress(TransportError):
                 await sub.unsubscribe()
         self._subs.clear()
-        tasks = self._tasks + list(self._poll_tasks.values())
+        tasks = self._tasks + list(self._poll_tasks.values()) + list(self._immediate)
+        if self._action is not None and self._action.task is not None:
+            self._action.token.set()
+            tasks.append(self._action.task)
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -221,7 +304,13 @@ class MachineHost:
                 await task
         self._tasks.clear()
         self._poll_tasks.clear()
-        self.executor.shutdown(wait=False, cancel_futures=True)
+        self._action = None
+        pending = list(self._urgent) + list(self._commands)
+        self._urgent.clear()
+        self._commands.clear()
+        for job in pending:
+            self._reply(job, self._error_reply(job.cmd, "MachineDead", f"{self.name} stopped"))
+        self.worker.shutdown()
 
     # -- helpers ------------------------------------------------------------------------
 
@@ -250,9 +339,38 @@ class MachineHost:
         return self.runtime.transport.max_payload
 
     async def run_blocking(self, call: Callable[[], R]) -> R:
-        """Run ``call()`` in this machine's worker thread."""
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self.executor, call)
+        """Run ``call()`` in this machine's worker thread (in the caller's context, so
+        that a command's callbacks see its interrupt flag)."""
+        ctx = contextvars.copy_context()
+        return await asyncio.wrap_future(self.worker.submit(functools.partial(ctx.run, call)))
+
+    async def run_callback(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Run a user action callback (enter/exit/before/on/after): ``async def`` ones on
+        the event loop, others in the worker thread. Tracks that a callback is running:
+        only then can a rule interrupt a command."""
+        self._callback_depth += 1
+        try:
+            if inspect.iscoroutinefunction(fn):
+                return await fn(*args, **kwargs)
+            return await self.run_blocking(functools.partial(fn, *args, **kwargs))
+        finally:
+            self._callback_depth -= 1
+
+    @property
+    def _thread_busy(self) -> bool:
+        return self.worker.busy
+
+    def on_worker_thread(self) -> bool:
+        """Whether the caller runs in this machine's worker thread."""
+        return self.worker.on_thread()
+
+    def sleep_in_thread(self, seconds: float, token: threading.Event | None) -> None:
+        """``fsm_sleep()`` in the worker thread: wait, running meanwhile the blocking calls
+        queued for the thread (parameter reads above all), so that rules keep seeing fresh
+        values during a long blocking callback; driver calls still never overlap.
+        Raises :class:`CommandInterrupted` as soon as ``token`` is set."""
+        if self.worker.wait(seconds, token):
+            raise CommandInterrupted(f"{self.name}: command interrupted")
 
     async def _call(self, fn: Callable[..., Any], *args: Any) -> Any:
         """Call ``fn``: await it if async, else run it in the worker thread."""
@@ -308,9 +426,10 @@ class MachineHost:
 
     def _record_transition(self, event: str, source: str, target: str) -> None:
         self._transitions.append(_Transition(event, source, target))
-        if not self._flush_pending and self.started and not self._in_job:
+        if self.started:
             self._flush_pending = True
-            self._queue.put_nowait(_Job("flush"))
+            self.request_evaluate()
+            self._wake.set()
 
     def _publish_state(self, force: bool = False, sender: str | None = None) -> None:
         assert self.machine is not None
@@ -404,7 +523,8 @@ class MachineHost:
     def republish(self) -> None:
         """Publish the state again (after an ownership or exclusion change)."""
         if self.started:
-            self._queue.put_nowait(_Job("flush"))
+            self._flush_pending = True
+            self._wake.set()
 
     # -- snapshot -----------------------------------------------------------------------
 
@@ -477,7 +597,7 @@ class MachineHost:
     async def _on_command(self, subject: str, data: bytes) -> bytes:
         cmd = decode(CommandMsg, data)
         future: asyncio.Future[CommandReply] = asyncio.get_running_loop().create_future()
-        self._queue.put_nowait(_Job("cmd", cmd, future))  # enqueue before any await: FIFO
+        self._enqueue(cmd, future)  # enqueue before any await: FIFO
         reply = await future
         data = encode(reply)
         if len(data) > self.max_payload:
@@ -486,51 +606,336 @@ class MachineHost:
         return data
 
     async def submit(self, cmd: CommandMsg) -> CommandReply:
-        """Run a command through the queue without the transport (local UI, tests)."""
+        """Run a command through the scheduler without the transport (local UI, tests)."""
         future: asyncio.Future[CommandReply] = asyncio.get_running_loop().create_future()
-        self._queue.put_nowait(_Job("cmd", cmd, future))
+        self._enqueue(cmd, future)
         return await future
+
+    def _is_urgent(self, cmd: CommandMsg) -> bool:
+        if cmd.kind == "control":
+            return cmd.event == "abort"
+        return cmd.kind == "event" and cmd.event in self.cls.fsm_interrupting
+
+    def _is_immediate(self, cmd: CommandMsg) -> bool:
+        if cmd.kind != "set":
+            return False
+        param = self.cls.fsm_params.get(str(cmd.kwargs.get("param", "")))
+        return isinstance(param, Setting) and param.immediate
+
+    def _enqueue(self, cmd: CommandMsg, future: asyncio.Future[CommandReply]) -> None:
+        job = _Job(cmd, future)
+        if self._is_immediate(cmd):
+            task = asyncio.get_running_loop().create_task(
+                self._run_immediate(job), name=f"fsm-set-{self.name}"
+            )
+            self._immediate.add(task)
+            task.add_done_callback(self._immediate.discard)
+            return
+        (self._urgent if self._is_urgent(cmd) else self._commands).append(job)
+        self._wake.set()
+
+    async def _run_immediate(self, job: _Job) -> None:
+        """A write of an ``immediate`` setting: not in line with the commands, never an
+        interruption. Same checks as any write (manual mode, ownership, validation
+        against the current state); ``write_x`` goes through the worker thread, so it
+        never overlaps the running command's own driver calls."""
+        async with self._immediate_lock:
+            try:
+                reply = await self._run_command(job.cmd)
+            except asyncio.CancelledError:
+                self._reply(job, self._error_reply(job.cmd, "MachineDead", f"{self.name} stopped"))
+                raise
+        self._reply(job, reply)
 
     def request_evaluate(self) -> None:
         """Ask for a rule evaluation (coalesced)."""
         if self.started and self.rules.rules and not self._eval_pending:
             self._eval_pending = True
-            self._queue.put_nowait(_Job("eval"))
+            self._wake.set()
 
     def _on_related_change(self, remote: RemoteMachine, kind: str) -> None:
         self.request_evaluate()
 
+    @property
+    def busy(self) -> bool:
+        """Whether the machine runs an action or has work waiting (used by ``settle``)."""
+        return bool(
+            self._action is not None
+            or self._immediate
+            or self._commands
+            or self._urgent
+            or self._eval_pending
+            or self._flush_pending
+            or not self._outbox.empty()
+        )
+
+    @property
+    def pending_commands(self) -> int:
+        """Commands waiting for the current action to end."""
+        return len(self._commands) + len(self._urgent)
+
+    @property
+    def running(self) -> str | None:
+        """Description of the command being run, if any (local expert view)."""
+        action = self._action
+        if action is None or action.job is None:
+            return None
+        return f"{_describe(action.job.cmd)} from {action.job.cmd.sender or '?'}"
+
+    # -- the scheduler --------------------------------------------------------------------
+
     async def _worker(self) -> None:
         while True:
-            job = await self._queue.get()
-            self._in_job = True
+            if self._action is not None:
+                # asyncio.timeout, not wait_for: on Python 3.11 wait_for can turn a
+                # cancellation that lands at its timeout into a TimeoutError, and this
+                # loop would then never stop (host.stop() hung, CI's 3.11 job with it)
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(ACTION_POLL):
+                        await self._wake.wait()
+            else:
+                await self._wake.wait()
+            self._wake.clear()
             try:
-                if job.kind == "cmd":
-                    assert job.cmd is not None and job.future is not None
-                    self.rules_halted = False
-                    await self._run_command(job.cmd, job.future)
-                elif job.kind == "flush":
-                    self._flush_pending = False
-                    self._publish_state()
-                elif job.kind == "eval":
-                    self._eval_pending = False
-                await self._evaluate()
-                self._publish_state()
+                await self._step()
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("%s: worker job failed", self.name)
-                if job.future is not None and not job.future.done():
-                    job.future.set_result(
-                        CommandReply(
-                            id=job.cmd.id if job.cmd else "",
-                            ok=False,
-                            error_type="InternalError",
-                            error_msg="internal error",
-                        )
-                    )
-            finally:
-                self._in_job = False
+                log.exception("%s: scheduler step failed", self.name)
+
+    async def _step(self) -> None:
+        """One pass of the scheduler: publish, interrupt if needed, start the next action.
+
+        Order of precedence once the machine is idle: rule cascades first (protective
+        logic wins), then interrupting commands, then ordinary commands in arrival order.
+        """
+        assert self.machine is not None
+        action = self._action
+        if action is not None and action.kind == "cmd" and self.state != action.seen_state:
+            # A command's callback is still running in the new state: show that state now.
+            # Not for a rule cascade: its state is published once each transition, with
+            # its protective entry callbacks, is complete.
+            action.seen_state = self.state
+            self._flush_pending = True
+            self.request_evaluate()
+        if self._flush_pending:
+            self._flush_pending = False
+            self._publish_state()
+        while self._urgent:
+            job = self._urgent[0]
+            if job.cmd.kind == "control":  # abort
+                self._urgent.popleft()
+                await self._abort(job)
+                continue
+            if self._action is None:
+                break
+            refusal = self._refusal(job.cmd)
+            if refusal is not None:
+                self._urgent.popleft()
+                self._reply(job, refusal)
+                continue
+            if self._action.interruptible and job.cmd.event in self.allowed_events():
+                await self._interrupt(f"{job.cmd.event!r} from {job.cmd.sender or '?'}")
+            break  # it runs as soon as the machine is idle
+        action = self._action
+        if (
+            self._eval_pending
+            and action is not None
+            and action.interruptible
+            and self._callback_depth > 0  # not between callbacks: the command is ending
+        ):
+            self._eval_pending = False  # the command's end triggers a full evaluation anyway
+            rule = await self._interrupting_rule()
+            if rule is not None:
+                await self._interrupt(
+                    f"rule {rule.event!r} ({rule.predicate.describe()})", by_rule=True
+                )
+        if self._action is None:
+            if self._eval_pending:
+                self._eval_pending = False
+                self._start_action("rules", None)
+            elif self._urgent:
+                self._start_action("cmd", self._urgent.popleft())
+            elif self._commands:
+                self._start_action("cmd", self._commands.popleft())
+
+    def _start_action(self, kind: Literal["cmd", "rules"], job: _Job | None) -> None:
+        assert self.machine is not None
+        token = threading.Event()
+        action = _Action(
+            kind=kind,
+            job=job,
+            token=token,
+            before=type(self.machine.configuration)(self.machine.configuration),
+            seen_state=self.state,
+            interruptible=job is not None and job.cmd.kind == "event",
+        )
+        ctx = contextvars.copy_context()
+        ctx.run(set_interrupt_token, token)
+        if job is not None:
+            self.rules_halted = False
+            coro = self._command_action(action, job)
+        else:
+            coro = self._rules_action()
+        task = asyncio.get_running_loop().create_task(
+            coro, name=f"fsm-{kind}-{self.name}", context=ctx
+        )
+        action.task = task
+        self._action = action
+        task.add_done_callback(functools.partial(self._action_done, action))
+
+    def _action_done(self, action: _Action, task: asyncio.Task[None]) -> None:
+        if self._action is action:
+            self._action = None
+        if not task.cancelled() and task.exception() is not None:
+            log.error("%s: action failed", self.name, exc_info=task.exception())
+        if action.kind == "cmd":
+            self.request_evaluate()  # automatic transitions enabled by the command (D4)
+        self._flush_pending = True
+        self._wake.set()
+
+    async def _rules_action(self) -> None:
+        await self._evaluate()
+
+    async def _command_action(self, action: _Action, job: _Job) -> None:
+        cmd = job.cmd
+        try:
+            reply = await self._run_command(cmd)
+        except asyncio.CancelledError:
+            if action.interrupted_by is None:
+                raise  # the host is stopping
+            reply = self._interrupted_reply(action, cmd)
+        except Exception:
+            log.exception("%s: command failed", self.name)
+            reply = self._error_reply(cmd, "InternalError", "internal error")
+        self._publish_state(sender=cmd.sender)
+        self._reply(job, reply)
+
+    def _interrupted_reply(self, action: _Action, cmd: CommandMsg) -> CommandReply:
+        """Repair the configuration after a cancelled command and describe what happened."""
+        assert self.machine is not None
+        if not self.machine.configuration:  # cut between exiting and entering states
+            self.machine.configuration = action.before
+        before = ",".join(s.id for s in action.before)
+        entered = self.state != before
+        if entered and not self._transitions:
+            # the target was entered but the transition's after-callbacks were cut short
+            self._transitions.append(_Transition(cmd.event, before, self.state))
+        text = f"{_describe(cmd)} interrupted by {action.interrupted_by} in state {self.state}"
+        self.log("warning", text)
+        if entered and action.by_rule:
+            # The commanded transition happened; the rule takes over, as it would have
+            # right after the command (D4), only sooner. Not a failure of the command.
+            return CommandReply(
+                id=cmd.id, ok=True, new_state=self.state, interrupted=action.interrupted_by
+            )
+        return self._error_reply(cmd, "CommandInterrupted", text)
+
+    async def _interrupt(self, reason: str, *, by_rule: bool = False) -> None:
+        """Interrupt the running command and wait until it has stopped."""
+        action = self._action
+        if action is None or action.task is None or not action.interruptible:
+            return
+        if action.interrupted_by is None:
+            action.interrupted_by = reason
+            action.by_rule = by_rule
+        action.token.set()
+        self.worker.wake()  # wake a callback sleeping in fsm_sleep()
+        action.task.cancel()
+        done, _ = await asyncio.wait({action.task}, timeout=SLOW_INTERRUPT)
+        if not done:
+            self.log(
+                "warning",
+                f"{self.running} still running {SLOW_INTERRUPT:.0f} s after being interrupted "
+                "(does a callback catch CancelledError?)",
+            )
+            await asyncio.wait({action.task})
+        for _ in range(20):  # give a cooperative callback time to leave the thread
+            if not self._thread_busy:
+                break
+            await asyncio.sleep(0.01)
+        if self._thread_busy:
+            self.log(
+                "warning",
+                "a blocking callback is still running in the worker thread; the next blocking "
+                "call waits for it (check self.fsm_interrupted or use self.fsm_sleep())",
+            )
+
+    async def _abort(self, job: _Job) -> None:
+        """``abort``: interrupt the running command and drop the waiting ones."""
+        cmd = job.cmd
+        refusal = self._refusal(cmd)
+        if refusal is not None:
+            self._reply(job, refusal)
+            return
+        who = cmd.sender or "?"
+        dropped = list(self._commands)
+        self._commands.clear()
+        for waiting in dropped:
+            self._reply(
+                waiting,
+                self._error_reply(
+                    waiting.cmd, "CommandInterrupted", f"aborted by {who} before it ran"
+                ),
+            )
+        interrupted = self._action is not None and self._action.interruptible
+        if interrupted:
+            await self._interrupt(f"abort from {who}")
+        self.log(
+            "warning",
+            f"abort from {who}: "
+            + ("interrupted the running command" if interrupted else "nothing to interrupt")
+            + (f", dropped {len(dropped)} waiting command(s)" if dropped else ""),
+        )
+        self._reply(job, CommandReply(id=cmd.id, ok=True, new_state=self.state, result=interrupted))
+
+    def _refusal(self, cmd: CommandMsg) -> CommandReply | None:
+        """The reply to an interrupting command refused before it can interrupt anything."""
+        if cmd.from_parent and self.manual and (cmd.kind != "control" or cmd.event == "abort"):
+            self.log("info", f"manual mode: ignoring {cmd.event!r} from parent {cmd.sender}")
+            return CommandReply(id=cmd.id, ok=True, new_state=self.state, ignored=True)
+        try:
+            self.ownership.check(self.name, cmd)
+        except NotOwner as err:
+            self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
+            return self._error_reply(cmd, "NotOwner", str(err))
+        return None
+
+    async def _interrupting_rule(self) -> Rule | None:
+        """The first interrupting rule enabled in the current configuration, guards
+        included."""
+        if self.rules_halted:
+            return None
+        assert self.machine is not None
+        current = self.active
+        enabled: set[str] | None = None
+        for rule in self.rules.rules:
+            if not rule.interrupt or not (rule.sources & current):
+                continue
+            try:
+                holds = rule.predicate.evaluate(self.machine) is True
+            except Exception:
+                holds = False
+            if not holds:
+                continue
+            if enabled is None:
+                enabled = await enabled_event_ids(self.machine)
+            if rule.event in enabled:
+                return rule
+        return None
+
+    def _reply(self, job: _Job, reply: CommandReply) -> None:
+        if not job.future.done():
+            job.future.set_result(reply)
+
+    def _error_reply(self, cmd: CommandMsg, error_type: str, error_msg: str) -> CommandReply:
+        return CommandReply(
+            id=cmd.id,
+            ok=False,
+            new_state=self.state if self.machine is not None else None,
+            error_type=error_type,
+            error_msg=error_msg,
+        )
 
     async def _send_local(self, event: str, **kwargs: Any) -> None:
         assert self.machine is not None
@@ -565,7 +970,7 @@ class MachineHost:
             self.local_log.append(LogRecord(time.time(), "error", str(err)))
             self._publish_state(sender="rule")
 
-    async def _run_command(self, cmd: CommandMsg, future: asyncio.Future[CommandReply]) -> None:
+    async def _run_command(self, cmd: CommandMsg) -> CommandReply:
         assert self.machine is not None
         reply: CommandReply
         try:
@@ -589,13 +994,7 @@ class MachineHost:
                     reply = CommandReply(id=cmd.id, ok=True, new_state=self.state, result=result)
         except TransitionNotAllowed as err:
             self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
-            reply = CommandReply(
-                id=cmd.id,
-                ok=False,
-                new_state=self.state,
-                error_type="TransitionNotAllowed",
-                error_msg=str(err),
-            )
+            reply = self._error_reply(cmd, "TransitionNotAllowed", str(err))
         except CommandRejected as err:
             self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
             kind = (
@@ -603,22 +1002,14 @@ class MachineHost:
                 if isinstance(err, (NotOwner, SettingRejected))
                 else "CommandRejected"
             )
-            reply = CommandReply(
-                id=cmd.id, ok=False, new_state=self.state, error_type=kind, error_msg=str(err)
-            )
+            reply = self._error_reply(cmd, kind, str(err))
+        except CommandInterrupted:
+            raise asyncio.CancelledError from None  # fsm_sleep() noticed the interruption
         except Exception as err:
             self.log("error", f"{_describe(cmd)} failed: {type(err).__name__}: {err}")
             log.debug("traceback", exc_info=True)
-            reply = CommandReply(
-                id=cmd.id,
-                ok=False,
-                new_state=self.state,
-                error_type=type(err).__name__,
-                error_msg=str(err),
-            )
-        self._publish_state(sender=cmd.sender)
-        if not future.done():
-            future.set_result(reply)
+            reply = self._error_reply(cmd, type(err).__name__, str(err))
+        return reply
 
     # -- parameters -----------------------------------------------------------------------
 
@@ -870,7 +1261,8 @@ def build_meta(
         final_states=[s.id for s in cls.final_states],
         events=list(dict.fromkeys(ev for _, ev, _ in transitions)),
         transitions=transitions,
-        automatic=[r.event for r in cls.fsm_rules],
+        automatic=list(dict.fromkeys(r.event for r in cls.fsm_rules)),
+        interrupting=sorted(cls.fsm_interrupting),
         children=[
             n for rel in cls.fsm_relationships.values() if rel.kind != "peer" for n in rel.names
         ],
@@ -904,6 +1296,7 @@ class DomainRuntime:
         own_transport: bool = True,
         debug: bool = False,
         lease_ttl: float = 10.0,
+        shutdown_timeout: float = 10.0,
     ) -> None:
         from .ownership import Ownership
 
@@ -912,6 +1305,7 @@ class DomainRuntime:
         self.hb_interval = hb_interval
         self.own_transport = own_transport
         self.debug = debug
+        self.shutdown_timeout = shutdown_timeout
         self.epoch = new_id()[:12]
         self.hostname = socket.gethostname()
         self.directory = Directory(transport, hb_interval)
@@ -1013,8 +1407,18 @@ class DomainRuntime:
         for host in self.hosts.values():
             host.connect_relationships()
 
-    async def stop(self) -> None:
-        """Stop hosting (heartbeats stop, so peers will see these machines as DEAD)."""
+    async def stop(self, *, graceful: bool = True) -> None:
+        """Stop hosting (heartbeats stop, so peers will see these machines as DEAD).
+
+        With ``graceful`` (the default: Ctrl+C, ``SIGTERM``, closing a tree) every hosted
+        machine first stops serving commands, has its running command interrupted and its
+        ``fsm_shutdown()`` hook called, within ``shutdown_timeout`` seconds in all.
+        ``graceful=False`` stops at once, like a crash (``Tree.kill``).
+        """
+        if graceful and self.started:
+            await asyncio.gather(
+                *(host.shut_down(self.shutdown_timeout) for host in self.hosts.values())
+            )
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):

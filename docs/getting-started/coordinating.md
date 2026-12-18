@@ -75,7 +75,8 @@ taken for "all is well".
 !!! warning "Software interlocks are not safety systems"
 
     A rule reacts within a fraction of a second, but it runs in software on a PC. Anything
-    that protects people or expensive equipment must also be enforced in hardware.
+    that protects people or expensive equipment must also be enforced in hardware: fsm is
+    the operating layer, not the protection ([why](../guides/rules.md#interlocks-and-safety)).
 
 ## A coordinator with children
 
@@ -129,5 +130,8 @@ passes its constructor arguments.
   is tried.
 - More than 32 automatic transitions for one trigger means two rules are fighting: fsm
   stops, logs a `RuleLoopError`, and pauses automatic transitions until the next command.
+- Rules are evaluated while a command runs too: one that becomes enabled interrupts the
+  command. A `to_error` rule does not wait for `on_configure()` to finish
+  ([long commands and interruption](../guides/commands.md)).
 
 **Next:** [going distributed →](distributed.md)

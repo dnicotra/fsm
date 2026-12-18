@@ -43,6 +43,8 @@ class ParamMeta(BaseModel):
     choices: list[Any] | None = None
     allowed_in: list[str] | None = None
     every: float | None = None
+    immediate: bool = False
+    """A setting written at once, without waiting for a running command."""
 
 
 class MachineMeta(BaseModel):
@@ -58,6 +60,7 @@ class MachineMeta(BaseModel):
     transitions: list[tuple[str, str, str]] = Field(default_factory=list)
     """(source, event, target) triples, for diagrams."""
     automatic: list[str] = Field(default_factory=list)
+    interrupting: list[str] = Field(default_factory=list)
     """Events fired by ``.when()`` rules."""
     children: list[str] = Field(default_factory=list)
     peers: list[str] = Field(default_factory=list)
@@ -224,6 +227,9 @@ class CommandReply(BaseModel):
     error_msg: str | None = None
     ignored: bool = False
     result: Any = None
+    interrupted: str | None = None
+    """Set when an automatic transition cut the command's callbacks short after the
+    commanded transition happened (the command still succeeded)."""
 
 
 class SnapshotRequest(BaseModel):

@@ -38,8 +38,12 @@ There is no extension point that adds a method to the objects returned by `State
 `fsm._compat` therefore:
 
 1. defines `DistState(State)` whose `to`/`from_` return `WhenTransitionList`, a
-   `TransitionList` subclass with `.when(predicate)` and an `__or__` that keeps the
-   subclass;
+   `TransitionList` subclass with `.when(predicate, interrupt=...)` and `.interrupts()`,
+   and an `__or__` that keeps the subclass *and its marks*: each `.when()` is stored as a
+   part (its transitions, predicate and `interrupt` flag), and `|` concatenates the parts,
+   so `a.to(x).when(p) | b.to(x).when(q)` becomes two rules. (The library's own `__or__`
+   returns a fresh list: before this was handled, such a definition silently lost its
+   rules);
 2. gives the `DistributedStateMachine` metaclass a `__prepare__` returning a namespace
    that re-classes each plain `State` assigned in the class body to `DistState`
    (`state.__class__ = DistState`; `DistState` adds no fields, so the layout is identical).
@@ -78,7 +82,32 @@ them use the function form `when(transition_list, predicate)`, which is always a
 - `sm.configuration` / `sm.configuration_values` (the `current_state` property is
   deprecated in 3.x).
 - `sm.allowed_events` — events with a transition from the current configuration (guards
-  not evaluated) — drives the UI buttons. `sm.enabled_events()` also evaluates guards.
+  not evaluated) — drives the UI buttons. `sm.enabled_events()` also evaluates guards, but
+  with the async engine it runs the coroutine through `run_async_from_sync`, which cannot be
+  used from a running loop; the runtime awaits `sm._engine.enabled_events()` instead
+  (`_compat.enabled_event_ids`, a private API) to check a rule's guards before letting it
+  interrupt a command.
+
+## Cancelling a running event (interruptible commands)
+
+The runtime interrupts a command by cancelling the asyncio task that awaits
+`sm.send(...)` (decision D17). What the library does then, checked in 3.2:
+
+- `AsyncEngine._run_processing_loop` catches `BaseException` (so `CancelledError`): it
+  clears the internal queue, rejects the macrostep's caller, cancels the caller's future
+  and re-raises. `processing_loop`'s `finally` releases the processing lock, so the next
+  `send()` works normally.
+- `microstep` restores the previous configuration on `Exception`, not on
+  `CancelledError`: the configuration is whatever it was at the cancellation point.
+- With `atomic_configuration_update = True` (the `StateMachine` default, so every
+  `DistributedStateMachine`), the configuration switches from source to target in one
+  assignment, after the transition's `on` callbacks and before the `enter` callbacks.
+  `before_*`, `on_exit_*` and `on_*` callbacks therefore run in the source configuration,
+  `on_enter_*` and `after_*` in the target one, and a cancelled transition is never half
+  way. (With `atomic_configuration_update = False` states are removed and added one by one;
+  the runtime restores the pre-command configuration if it finds it empty.)
+- The transition's `after_transition` listener call is skipped when `after` callbacks are
+  cut short; the runtime records the transition itself.
 - `TransitionNotAllowed(event, configuration)` — rebuilt on the caller side from the remote
   reply with the event and a configuration containing the remote state.
 

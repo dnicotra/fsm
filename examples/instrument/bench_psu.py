@@ -20,6 +20,7 @@ Run it against the simulator, or a real supply:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from typing import Protocol
@@ -132,8 +133,9 @@ class BenchPSU(DistributedStateMachine, domain="BENCH", name="psu"):
     current = Monitored(float, unit="A", every=0.2, limits=(0, 3))
     v_set = Setting(float, unit="V", range=(0, 30), default=5.0)
 
-    # A rule cannot see a failing reader (its value is *unknown*), so the link has its
-    # own parameter, and rules on it.
+    # A failing reader makes comparisons on its value *unknown* (`voltage.unreliable()`
+    # would see the failure), but going offline and coming back are about the link, not
+    # one reading: the link has its own parameter, and rules on it.
     link_lost = (off.to(offline) | on.to(offline)).when(link.equals("lost"))
     link_back = offline.to(off).when(link.equals("ok"))
 
@@ -177,6 +179,21 @@ class BenchPSU(DistributedStateMachine, domain="BENCH", name="psu"):
     def reconnect(self) -> None:
         self.scpi.reopen()
 
+    # -- lifecycle ------------------------------------------------------------------------
+    def fsm_resume(self) -> str | None:
+        # After a restart, believe the instrument: if its output is on, so is the machine
+        # (without running on_switch_on again).
+        try:
+            return "on" if self.scpi.query("OUTP?") == "1" else "off"
+        except (OSError, TimeoutError):
+            return None  # unreachable: start in `off`; the link_lost rule takes it offline
+
+    def fsm_shutdown(self) -> None:
+        # A normal stop leaves the output off. (A policy choice: a lab that wants the
+        # supply to keep running while the software restarts would leave this out.)
+        with contextlib.suppress(OSError, TimeoutError):
+            self.scpi.write("OUTP 0")
+
 
 # --8<-- [end:machine]
 MACHINES = [BenchPSU]
@@ -211,6 +228,14 @@ async def main() -> None:
         await psu.control("reconnect")  # what the local expert view's button does
         await psu.wait_for("off", timeout=5)
         print("link back -> state", psu.state)
+
+        await psu.send("switch_on")
+        await tree.kill("BENCH")  # the process crashes; the supply keeps its output on
+        await tree.revive("BENCH")  # restarted: fsm_resume() asks the instrument
+        await psu.wait_for("on", timeout=5)
+        print("after a crash and a restart -> state", psu.state, "(resumed from OUTP?)")
+    # leaving the `async with` stops the tree normally: fsm_shutdown() switches off
+    print("stopped normally -> output", "on" if SIMULATOR.output else "off")
 
 
 if __name__ == "__main__":

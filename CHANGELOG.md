@@ -2,6 +2,78 @@
 
 ## Unreleased
 
+- Fixed: on Python 3.11, stopping a machine while a command ran could hang forever
+  (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
+  scheduler's polling loop ignored); CI's 3.11 job hung since the scheduler was added. The
+  library now uses `asyncio.timeout` throughout, and a test keeps `wait_for` out. CI test
+  jobs time out after 15 minutes.
+- Fixed: a rule-fired transition's new state could be published before its entry callbacks
+  had run (observers saw `tripped` before `on_enter_tripped()` had dropped the output);
+  rule cascades now publish each transition once it is complete.
+
+- **Immediate settings** (decision D22): `Setting(..., immediate=True)` is written at once
+  even while a command runs (a ramp rate, a setpoint during a cool-down), still validated
+  against the current state and written through the worker thread; other settings keep
+  waiting for the running command.
+
+- **Windows:** CI runs the in-process tests on Windows (Python 3.13). Fixed: on Windows, CLI
+  output that is piped or redirected (`fsm tree > tree.txt`) uses the ANSI code page and
+  crashed with `UnicodeEncodeError` on the tree's box-drawing lines and on units such as
+  `Ω`; such output now uses ASCII lines and spells those units out (`10 Ohm`).
+
+- Tests: the chaos test (marked `slow`) runs only with `--slow` or when its file is named,
+  so a local run takes ~30 s instead of ~42 s. CI runs the in-process tests on Python 3.11
+  and 3.12 (~20 s) and everything, with `--slow`, on 3.13; only that job installs
+  nats-server and the browser.
+
+- **`param.unreliable()`** (decision D21): a predicate that is true when a reading cannot
+  be trusted (its reader failed, its machine is DEAD), so that protective rules fail safe:
+  `trip = on.to(fault).when(current.above(2.0) | current.unreliable())`. A comparison alone
+  is unknown on such a reading and does not fire. The HV ramp example's trip uses it; the
+  rules guide documents fsm's role as the operating layer, with hazards protected in
+  hardware.
+
+- **Lifecycle hooks** (decision D19): `fsm_resume()` lets a machine start, after a crash or
+  a restart, in the state its hardware is in (without re-running entry callbacks);
+  `fsm_shutdown()` leaves the hardware safe on a normal stop (Ctrl+C, `SIGTERM`,
+  `Tree.close()`), after the running command was interrupted. The default is unchanged:
+  the initial state. `DomainRuntime.stop(graceful=...)`, `shutdown_timeout=`. The serial
+  instrument example shows both.
+- **Guards against accidents** (decision D20): each browser is now its own user
+  (`ui@<address>`; it used to be one shared `ui@<server>`, so ownership taken in one browser
+  did not keep the others out), and `fsm run --ui-read-only` serves an overview that
+  refuses commands. Deployment docs: the security model (isolate the network for real
+  protection) and NATS URLs with TLS and credentials.
+
+- **Security:** web pages from other sites, open in a browser on a lab PC, could drive the
+  machines: a cross-site form post to the local expert view could force a state, and any
+  site could open the UI's WebSocket and send commands (cross-site request forgery,
+  WebSocket hijacking, DNS rebinding). Both UI apps now refuse cross-site WebSocket
+  handshakes and posts; the local view also requires a per-process CSRF token and answers
+  only to loopback names (decision D18). New `fsm run --ui-origin` for reverse proxies.
+
+- **Commands are interruptible** (decision D17). A long command no longer freezes its
+  machine: state publication stays current, rules are evaluated while its callbacks run,
+  and an automatic transition that becomes enabled interrupts it (opt out with
+  `.when(p, interrupt=False)`). Events marked `.interrupts()` (e.g. `stop`) interrupt the
+  running command instead of waiting in line; `handle.abort()` / `fsm abort` / the UI's
+  abort button interrupt it and drop the waiting commands. Interrupted senders get the
+  new `CommandInterrupted`. Rule-fired transitions, setting writes and control actions are
+  never interrupted. Blocking callbacks cooperate through `self.fsm_sleep()` (which also
+  lets the machine's readings through while it waits) and `self.fsm_interrupted`. New
+  guide: *Long commands and interruption*; new example: `examples/ramp` (HV ramp). The
+  crate's `power_off` and the interlock's `ramp_down` are now interrupting events.
+- A machine's worker thread is now fsm's own `WorkerThread` instead of a one-thread
+  `ThreadPoolExecutor` (a daemon thread: a hung driver call no longer keeps the process
+  alive). `MachineHost.executor` is gone.
+- Behaviour change: the published state is current while a command's callbacks run (it
+  used to show the state before the command until the callbacks were done).
+- Fixed: `a.to(x).when(p) | b.to(x).when(q)` silently registered no rule at all; each part
+  now keeps its own rule.
+- Fixed: callbacks attached with a decorator (`@go.on`) failed in hosted machines with
+  "missing 1 required positional argument: 'self'". They run again, as decision D7 says:
+  not offloaded to the worker thread (sync ones run on the event loop).
+
 - Documentation site (mkdocs-material, published to GitHub Pages by `docs.yml`): a
   four-step tutorial, concepts, ten guides, an examples gallery, reference pages (CLI,
   configuration, generated Python API, wire protocol), UI screenshots and diagrams.

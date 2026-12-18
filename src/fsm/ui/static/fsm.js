@@ -247,6 +247,7 @@
   /* ------------------------------------------------------------- user field -- */
 
   document.addEventListener("fsm-hello", (e) => {
+    document.body.classList.toggle("sm-read-only", !!e.detail.read_only);
     const input = document.getElementById("fsm-user");
     if (!input) return;
     input.value = e.detail.user;
@@ -461,17 +462,28 @@
       this.watch(name, (m) => {
         const auto = new Set((m.meta && m.meta.automatic) || []);
         const events = (m.allowed || []).filter((e) => (only.length ? only.includes(e) : !auto.has(e)));
+        const urgent = new Set((m.meta && m.meta.interrupting) || []);
         const key = events.join(",");
         if (key === this.dataset.events && this.children.length) return;
         this.dataset.events = key;
-        this.replaceChildren(...events.map((ev) => {
-          const b = el("button", { class: "sm-event", "data-event": ev, text: ev.replace(/_/g, " ") });
+        const buttons = events.map((ev) => {
+          const cls = urgent.has(ev) ? "sm-event sm-interrupting" : "sm-event";
+          const b = el("button", { class: cls, "data-event": ev, text: ev.replace(/_/g, " ") });
           b.addEventListener("click", async () => {
             b.disabled = true;
             try { await client.send(name, ev); this.flash(null); } catch (e) { b.disabled = false; this.flash(e); }
           });
           return b;
-        }));
+        });
+        if (!only.length) {
+          // interrupts the running command and drops the waiting ones (decision D17)
+          const abort = el("button", { class: "sm-abort", title: "interrupt the running command", text: "abort" });
+          abort.addEventListener("click", async () => {
+            try { await client.control(name, "abort"); this.flash(null); } catch (e) { this.flash(e); }
+          });
+          buttons.push(abort);
+        }
+        this.replaceChildren(...buttons);
       });
     }
   }

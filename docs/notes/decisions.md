@@ -33,8 +33,9 @@ transition rejects it, the rule is skipped for that cycle.
 ## D4 — rule cascades and command replies
 
 A command's reply carries the state right after the commanded transition; automatic
-transitions triggered by it run afterwards in the same job (so they still precede the next
-command). A `RuleLoopError` (more than 32 automatic transitions for one trigger) is logged,
+transitions triggered by it run afterwards, before the next command starts. (Since D17 a
+rule can also cut a command's callbacks short; the ordering below still holds once the
+command has ended.) A `RuleLoopError` (more than 32 automatic transitions for one trigger) is logged,
 kept in the host's `rule_errors` (shown in the local UI) and stops the cascade; there is no
 caller to raise it to. The machine then stays in its last state with automatic
 transitions *halted* until the next command arrives: otherwise every following trigger
@@ -134,3 +135,168 @@ interpreter switches threads between chunks), compares encoded bytes, and keeps 
 encoded form (bytes are not tracked by the GC and free instantly). Measured worst event-loop
 stall while polling a 1000 × 1000 matrix: 152 ms → 30 ms (reader returning lists),
 235 ms → 15 ms (reader returning a numpy array).
+
+## D17 — commands are interruptible
+
+Before, a machine ran one job at a time and a command's callbacks ran to completion: while
+`after_start` ramped for 30 s, the machine's rules were not evaluated (a `trip` on
+overcurrent waited 30 s), `stop` waited in line, and the published state still showed the
+state before the command. Now the host runs one **action** at a time (a command, or one
+cascade of automatic transitions) as a separate task, and its scheduler keeps working while
+the action runs:
+
+- **State publication** follows the engine's configuration while a *command* runs: a long
+  callback in the target state is published in the target state. A rule cascade publishes
+  each transition once it is complete, protective entry callbacks included, so that
+  `tripped` is never shown before `on_enter_tripped()` has made the hardware safe.
+- **Rules interrupt commands** (by default; `.when(p, interrupt=False)` opts out). While a
+  command's user callback is running, an automatic transition that becomes enabled in the
+  current configuration (guards included) cancels the command, then fires. If the commanded
+  transition had already entered its target, the command **succeeds** (`ok`, with
+  `interrupted` set in the reply): the rule merely took over sooner than D4 would have.
+  Otherwise the caller gets `CommandInterrupted`. Rules only interrupt while a user
+  callback runs, not in the library's bookkeeping between callbacks: a command that is
+  ending is let to end.
+- **Interrupting events** (`stop = (...).interrupts()`) jump the line: sent while a command
+  runs, they interrupt it if they are allowed in the current state (after the usual owner
+  and manual-mode checks), otherwise they wait and run first. The interrupted caller gets
+  `CommandInterrupted`.
+- **`abort`** (a control action; `handle.abort()`, `fsm abort`, the UI's abort button)
+  interrupts the running command and drops the commands waiting behind it.
+- **Protective work is never interrupted**: rule cascades (an `on_trip` ramping down must
+  finish), setting writes and control actions run to completion; interrupting events wait
+  for them.
+
+Rules interrupt only while a user callback runs, as tracked by the wrappers the runtime
+installs on callbacks found by name. Callbacks attached as callables (`@event.on`
+decorators) are left as the library calls them (D7), so rules do not interrupt them;
+interrupting events and `abort` do.
+
+Interruption is `Task.cancel()`: an `async` callback gets `CancelledError` at its next
+`await`. With python-statemachine's atomic configuration updates (`StateMachine` default) a
+cancelled transition leaves the machine either in its source state (cut in `before`/`exit`/
+`on` callbacks) or in its target state (cut in `enter`/`after`); exit callbacks that already
+ran are not undone. A *blocking* callback in the worker thread cannot be cancelled from
+outside: it should wait with `self.fsm_sleep(s)` (raises `CommandInterrupted` at once) or
+check `self.fsm_interrupted`. While a callback waits in `fsm_sleep()`, the calls queued for
+the worker thread (the machine's own parameter reads above all) run in that thread
+meanwhile, so rules on the machine's own readings keep working during a blocking ramp and
+driver calls still never overlap (D6). A blocking callback that does neither holds the
+thread until it returns: the interruption still takes effect at once on the state machine,
+but the next blocking call waits, and a warning is logged.
+
+The worker thread is fsm's own `WorkerThread` (`fsm/worker.py`) rather than a
+`ThreadPoolExecutor`: an executor keeps its queue to itself, and a read queued while a
+callback was between two sleeps would have waited for the whole callback, freezing that
+parameter for the rest of the ramp. It is a daemon thread, so a driver call that never
+returns does not keep the process alive.
+
+## D18 — cross-site protection of the UI
+
+There is no authentication (D11): the overview trusts everyone who can reach it, the local
+expert view everyone on its PC. But a browser on that PC also runs pages from anywhere, and
+three standard attacks let such a page drive the machines: a cross-site **form post** to
+`/local/action` (browsers send those without asking), a cross-site **WebSocket** to `/ws`
+of either app (WebSockets are not bound by the same-origin policy), and **DNS rebinding**
+(a page re-points its own host name at `127.0.0.1`, so its requests count as same-origin).
+All three worked: a form on another site could force a state through the local view.
+
+Both apps now sit behind an ASGI middleware (`fsm/ui/security.py`) that refuses with 403:
+
+- WebSocket handshakes and state-changing requests whose `Origin` names another site than
+  their `Host`, unless listed with `--ui-origin` (a reverse proxy's public origin). A
+  request without `Origin` passes: browsers always send one on WebSocket handshakes and
+  cross-site posts, so its absence means a program (the CLI, a script), which needs no
+  protection from web pages;
+- on the local app, requests whose `Host` is not `127.0.0.1`, `localhost` or `::1`
+  (rebinding);
+- on the local app, posts without its CSRF token. The token is random per process; the
+  local pages carry it in `hx-headers` and htmx sends it with every request.
+
+Not covered: anyone who can reach the overview over the network can still operate the lab
+under any user name, and the overview does not check its `Host` (a rebinding page could
+read it). That is the missing authentication, a separate decision.
+
+## D19 — restarts and shutdown are the machine's choice
+
+A restarted process used to put every machine in its initial state, running its entry
+callbacks, whatever the hardware was doing: after a crash with the high voltage on, the
+tree said `off`. What is right depends on the instrument (keep a cryostat cold, but drop a
+supply to 0 V?), so each machine chooses, with a minimal default:
+
+- `fsm_resume() -> str | None`, called during construction (from `super().__init__()`,
+  once the driver is open), returns the state to start in. The machine is then built on a
+  python-statemachine model that already holds that state, so the library skips the
+  initial entry: **no entry callbacks run**, nothing is sent to the hardware. Only
+  top-level atomic states can be resumed. It must be synchronous (it runs inside
+  `__init__`). On an exception or an unknown state the default applies, and the error is
+  logged.
+- The **default** (`None`) is the old behaviour: the initial state, entered with its
+  callbacks. For the usual machine whose initial state is `off`, that already drives the
+  hardware to safe.
+- `fsm_shutdown()` runs on a graceful stop (`DomainRuntime.stop()`, which `fsm run` calls
+  on Ctrl+C and `SIGTERM`, and `Tree.close()`), after the host stopped serving commands,
+  interrupted the running command (`CommandInterrupted` "... by shutdown"), let a running
+  rule cascade finish and stopped polling. It runs through `_call` (worker thread for a
+  plain `def`), within `shutdown_timeout` (10 s) for all machines together; a hook still
+  running then is abandoned and logged. The default does nothing. `stop(graceful=False)`
+  (used by `Tree.kill` to simulate a crash) skips all of it.
+
+`Tree.close()` now stops its runtimes before its own client side, so that commands it sent
+get their replies during a graceful stop.
+
+## D20 — guards against accidents; isolation against people
+
+The lab is protected from people who mean harm by its network, not by fsm (the owner's
+choice): fsm offers no authentication, and a lab that needs it puts its PCs, its NATS server
+and its UI on a network of their own. Within that network fsm guards against accidents:
+
+- **each browser is its own user** (`ui@<browser address>`). Before, every browser of an
+  overview was `ui@<server>`, the same user, so ownership taken in one browser let all the
+  others operate. Typing someone else's name remains possible: deliberate, not an accident.
+  Behind a reverse proxy every browser has the proxy's address.
+- **`--ui-read-only`** makes the overview refuse `send`, `set`, `control`, `take` and
+  `release` (server side; the page greys its controls out). The local view, on the PC
+  itself, is not affected.
+- Cross-site protection (D18) keeps web pages from other sites out.
+- The bus: NATS URLs already carry TLS (`tls://`) and credentials (`nats://user:pass@`);
+  documented rather than wrapped in options.
+
+## D21 — fsm is the operating layer; rules can fail safe
+
+The owner chose: fsm is the lab's operating layer, and hazards are protected in hardware
+(an instrument's own limits, an interlock loop, a PLC, a watchdog relay). fsm's rules are
+operational interlocks and a second line of defence, never the only one. This is also the
+promise fsm can keep to other labs: a Python process on a PC can die, stall or hang on a
+driver call, and a crash runs no code at all.
+
+What follows from it:
+
+- The three-valued logic stays: a rule never fires on unknown information, which keeps
+  reconnections and start-ups from tripping things.
+- But a lost reading must not be silent, so parameters get `unreliable()`: definitely true
+  when the reader failed (quality `error`), the machine is DEAD, or the parameter does not
+  exist; false while not read yet and for an excluded child; unknown only while a related
+  machine is UNKNOWN. Protective rules join it: `current.above(2) | current.unreliable()`.
+  It cannot detect a reading frozen by a hung driver call (stable values are not
+  re-published), which the docs say.
+- The docs state the role plainly (rules guide, "Interlocks and safety") with a test for
+  each hazard: what happens if fsm freezes for ten seconds at the worst moment?
+
+## D22 — immediate settings
+
+Setting writes are commands: they wait for the running command (D17), so a ramp rate or a
+cool-down setpoint could not be adjusted while the ramp or the cool-down ran. Making every
+write immediate would be wrong by default: callbacks often read a setting once, at the
+start, so a change during the command would be half-applied or silently ignored, and
+`allowed_in` would be checked mid-command. So it is opt-in, per setting:
+`Setting(..., immediate=True)`.
+
+An immediate write bypasses the scheduler: it runs as its own task, under a per-machine
+lock that keeps immediate writes in arrival order, through the same `_run_command` as any
+write (manual mode, ownership, `validate()` against the current configuration, `write_x`
+through `_call`). `write_x` therefore goes through the worker thread like every driver
+call: with an `async` callback it runs between the callback's awaits, with a blocking one
+inside its next `fsm_sleep()` (D17's yield point), and with a blocking callback that does
+not cooperate only when that returns. It interrupts nothing. `ParamMeta.immediate` tells
+UIs and the CLI.

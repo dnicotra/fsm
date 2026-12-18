@@ -1,7 +1,7 @@
 # 1. Your first machine
 
 We'll wrap one instrument, a heater, as an fsm machine. It has three states, a temperature
-we read, a target we set, and a safety rule. The complete file is
+we read, a target we set, and a protective rule. The complete file is
 [`examples/hello/heater.py`](https://github.com/dnicotra/fsm/blob/main/examples/hello/heater.py).
 
 ```mermaid

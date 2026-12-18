@@ -69,10 +69,12 @@ A `Setting` has the options of a `Monitored`, plus:
 |---|---|
 | `range` | `(low, high)`: values outside are refused |
 | `allowed_in` | states in which the setting may be written; refused otherwise |
+| `immediate` | `True`: written at once even while a command runs ([below](#adjusting-a-setting-while-a-command-runs)) |
 
 Whoever writes a setting — `await proxy.params.v_set.set(12)`, `fsm set PSU::PowerSupply.v_set 12`,
-the UI, a parent machine — the write goes to the machine's own process and, in its command
-queue:
+the UI, a parent machine — the write goes to the machine's own process and runs as a
+command: in line with the others (behind a command that is running, unless the setting is
+`immediate`), never interrupted:
 
 1. **ownership** is checked (`NotOwner` if someone else owns the machine);
 2. the **state** must be in `allowed_in`;
@@ -85,6 +87,39 @@ queue:
 Any failure in 2–4 raises **`SettingRejected`** with a readable message, before the
 instrument is touched. A setting is not polled unless it has a `read_x()` and an `every`, in
 which case the actual value is read back.
+
+
+### Adjusting a setting while a command runs
+
+A write normally waits for a command that is running: changing `target` while a ramp to the
+old target is half done would leave the ramp half-applied, or silently ignored. Settings
+meant to be adjusted live opt out:
+
+```python
+ramp_rate = Setting(float, unit="V/s", range=(1, 100), default=10, immediate=True)
+target    = Setting(float, unit="V", range=(0, 3000))             # waits for the command
+
+def after_ramp_up(self) -> None:
+    while self.voltage < self.target:
+        self.step(self.ramp_rate)          # read at every step: a change applies at once
+        self.fsm_sleep(1.0)
+```
+
+An `immediate` write:
+
+- is checked as usual (ownership, `allowed_in` against the **current** state, type,
+  `range`) and refused at once if it fails;
+- calls `write_x()` through the machine's worker thread, so it never overlaps the running
+  command's own driver calls;
+- is published at once, and the running callback sees the new value the next time it reads
+  `self.x`;
+- does not interrupt anything: the command goes on. To stop, send `stop` or `abort`
+  ([interrupting a command](commands.md#interrupting-events)).
+
+Immediate writes keep their order among themselves. With a *blocking* callback, the write
+reaches the driver at the callback's next `fsm_sleep()`; a callback that uses
+`time.sleep()` holds the worker thread, and the write (and its reply) wait until it
+returns. `async` callbacks free the thread at every `await`.
 
 ## Reading parameters
 

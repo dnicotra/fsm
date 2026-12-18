@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import logging
 import signal
@@ -58,6 +59,21 @@ def run(
         int | None, typer.Option("--local-port", help="Local expert UI port (127.0.0.1 only).")
     ] = None,
     ui_host: Annotated[str, typer.Option("--ui-host", help="Overview bind address.")] = "0.0.0.0",
+    ui_read_only: Annotated[
+        bool,
+        typer.Option(
+            "--ui-read-only",
+            help="The overview shows everything but refuses commands (local view unaffected).",
+        ),
+    ] = False,
+    ui_origin: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--ui-origin",
+            help="Extra origin allowed to use the overview, e.g. a reverse proxy's "
+            "https://lab.example.org (repeatable).",
+        ),
+    ] = None,
     panels: Annotated[
         Path | None, typer.Option("--panels", help="Directory of HTML panels.")
     ] = None,
@@ -94,6 +110,8 @@ def run(
             local_port or ui_port + 1,
             panels,
             prometheus,
+            ui_origin or [],
+            ui_read_only,
         )
     )
 
@@ -109,6 +127,8 @@ async def _run(
     local_port: int,
     panels: Path | None,
     prometheus: int | None = None,
+    ui_origins: list[str] | None = None,
+    ui_read_only: bool = False,
 ) -> None:
     from .runtime import DomainRuntime
     from .transport import make_transport
@@ -130,7 +150,15 @@ async def _run(
     if ui:
         from .ui.app import serve_ui
 
-        ui_servers = await serve_ui(runtime, ui_host, ui_port, local_port, panels)
+        ui_servers = await serve_ui(
+            runtime,
+            ui_host,
+            ui_port,
+            local_port,
+            panels,
+            allowed_origins=ui_origins or (),
+            read_only=ui_read_only,
+        )
         host, port = ui_servers.overview_address
         print(
             f"fsm: UI on http://{host}:{port}/ "
@@ -268,15 +296,17 @@ def tree_cmd(bus: BusOpt = DEFAULT_BUS, wait: WaitOpt = 1.5, as_json: JsonOpt = 
                 bits.append("(excluded)")
             return "  ".join(bits)
 
+        corner, tee, bar = ("└─ ", "├─ ", "│  ") if can_encode("└├│") else ("`- ", "|- ", "|  ")
+
         def render(n: str, prefix: str, last: bool, excluded: bool, path: set[str]) -> None:
-            typer.echo(prefix + ("└─ " if last else "├─ ") + line(n, excluded))
+            typer.echo(prefix + (corner if last else tee) + line(n, excluded))
             if n in path:
                 return
             kids = children.get(n, [])
             ex = set(handles[n].remote.excluded) if n in handles else set()
             for i, k in enumerate(kids):
                 render(
-                    k, prefix + ("   " if last else "│  "), i == len(kids) - 1, k in ex, path | {n}
+                    k, prefix + ("   " if last else bar), i == len(kids) - 1, k in ex, path | {n}
                 )
 
         for r in roots:
@@ -309,6 +339,24 @@ def send(
     async def fn(tree: Any) -> None:
         handle = await tree.get(machine)
         typer.echo(await handle.send(event, timeout=timeout, **kwargs))
+
+    _client(bus, user, fn)
+
+
+@app.command()
+def abort(
+    machine: Annotated[str, typer.Argument(help="DOMAIN::Name")],
+    bus: BusOpt = DEFAULT_BUS,
+    user: UserOpt = None,
+    timeout: TimeoutOpt = 5.0,
+) -> None:
+    """Interrupt the command MACHINE is running and drop the ones waiting behind it."""
+
+    async def fn(tree: Any) -> None:
+        handle = await tree.get(machine)
+        interrupted = await handle.abort(timeout=timeout)
+        typer.echo(f"{machine}: {'interrupted' if interrupted else 'nothing to interrupt'}")
+        typer.echo(handle.state)
 
     _client(bus, user, fn)
 
@@ -351,7 +399,12 @@ def get(
             return
         typer.echo(f"{name}  {h.state}" + (f"  owner={h.owner}" if h.owner else ""))
         automatic = set(h.meta.automatic) if h.meta else set()
-        manual = [e for e in h.allowed_events if e not in automatic]
+        urgent = set(h.meta.interrupting) if h.meta else set()
+        manual = [
+            f"{e} (interrupts)" if e in urgent else e
+            for e in h.allowed_events
+            if e not in automatic
+        ]
         auto = [e for e in h.allowed_events if e in automatic]
         if manual:
             typer.echo(f"  events: {', '.join(manual)}")
@@ -443,7 +496,8 @@ def watch(
                 last[(n, name)] = (pv.value, pv.quality)
         tree.directory.add_listener(on_change)
         try:
-            await asyncio.wait_for(done.wait(), duration)
+            async with asyncio.timeout(duration):
+                await done.wait()
         except TimeoutError:
             pass
 
@@ -576,8 +630,50 @@ def diagram(
     typer.echo("wrote " + ", ".join(str(p) for p in written))
 
 
+# -- terminals that are not UTF-8 ----------------------------------------------------------
+
+_ASCII_FALLBACK = {"Ω": "Ohm", "µ": "u", "μ": "u", "°": "deg", "±": "+/-", "…": "..."}
+
+
+def _ascii_fallback(err: UnicodeError) -> tuple[str, int]:
+    """Codec error handler: common unit symbols as ASCII, anything else as ``?``."""
+    if not isinstance(err, UnicodeEncodeError):
+        raise err
+    bad = err.object[err.start : err.end]
+    return "".join(_ASCII_FALLBACK.get(c, "?") for c in bad), err.end
+
+
+codecs.register_error("fsm-ascii", _ascii_fallback)
+
+
+def can_encode(text: str, stream: Any = None) -> bool:
+    """Whether ``stream`` (default: stdout) can print ``text`` as it is."""
+    encoding = getattr(stream or sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
+
+
+def make_output_safe() -> None:
+    """Keep the CLI from crashing on output it cannot encode.
+
+    On Windows, output that is piped or redirected (``fsm tree > tree.txt``) uses the ANSI
+    code page (cp1252...), which has no box-drawing characters and no ``Ω``: Python would
+    raise ``UnicodeEncodeError``. Such streams get the ``fsm-ascii`` error handler: unit
+    symbols become ASCII (``Ω`` -> ``Ohm``), the tree is drawn with ASCII lines.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)  # io.TextIOWrapper only
+        if reconfigure is not None and not can_encode("└Ωµ°", stream):
+            with contextlib.suppress(ValueError):
+                reconfigure(errors="fsm-ascii")
+
+
 def main() -> None:
     """Console-script entry point."""
+    make_output_safe()
     app()
 
 

@@ -149,13 +149,15 @@ class Tree:
         return self
 
     async def close(self) -> None:
-        """Stop everything this tree started."""
-        await self.ownership.close()
-        await self.directory.close()
-        await self.transport.close()
+        """Stop everything this tree started: the hosted machines first (gracefully: their
+        running commands are interrupted, their ``fsm_shutdown()`` hooks called, and the
+        tree's own pending commands get their replies), then the tree's client side."""
         for rt in self.runtimes.values():
             if rt.started:
                 await rt.stop()
+        await self.ownership.close()
+        await self.directory.close()
+        await self.transport.close()
         self._started = False
 
     async def __aenter__(self) -> Tree:
@@ -261,7 +263,7 @@ class Tree:
         """Simulate a crash of the process hosting ``target`` (a domain or a machine)."""
         rt = self._runtime_for(target)
         log.warning("killing runtime of domain %s", rt.domains)
-        await rt.stop()
+        await rt.stop(graceful=False)  # a crash: no fsm_shutdown()
 
     async def revive(self, target: str) -> None:
         """Restart the runtime of ``target`` after :meth:`kill` (fresh machines, new epoch)."""
@@ -302,13 +304,7 @@ class Tree:
             while loop.time() < deadline:
                 before = changes
                 busy = any(
-                    not h._queue.empty()
-                    or not h._outbox.empty()
-                    or h._eval_pending
-                    or h._flush_pending
-                    for rt in self.runtimes.values()
-                    if rt.started
-                    for h in rt.hosts.values()
+                    h.busy for rt in self.runtimes.values() if rt.started for h in rt.hosts.values()
                 )
                 await asyncio.sleep(quiet)
                 if not busy and changes == before:

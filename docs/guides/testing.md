@@ -58,14 +58,28 @@ tree.machine("LAB::Heater")                            # the machine object itse
 
 Prefer waiting for a condition over sleeping: rules and polls run on their own schedule.
 
+To test an interruption, start the long command as a task, act while it runs, then check
+both commands:
+
+```python
+ramp = asyncio.create_task(hv.send("ramp_up"))
+await hv.wait_for("ramping")
+assert await hv.send("ramp_down") == "off"             # did not wait for the ramp
+with pytest.raises(CommandInterrupted):
+    await ramp
+```
+
+([more](commands.md#testing-interruptions)).
+
 ### Fault injection
 
 | call | simulates |
 |---|---|
-| `await tree.kill("LAB")` | the process hosting domain `LAB` crashes |
+| `await tree.kill("LAB")` | the process hosting domain `LAB` crashes (no `fsm_shutdown()`) |
 | `await tree.revive("LAB")` | it restarts (fresh machines, new incarnation) |
 | `await tree.disconnect("LAB")` / `tree.reconnect("LAB")` | its network connection drops / comes back |
-| a `Setting` on the machine that drives the simulator | an instrument misbehaving (`sim_runaway`, `sim_leak`) |
+| a `Setting` on the machine that drives the simulator | an instrument misbehaving (`sim_runaway`, `sim_leak`); not while a command runs: a setting write waits for it |
+| changing the simulator object directly (`tree.machine(...).hw.spark_at = 600`) | the same, at any moment |
 | replacing a driver method on `tree.machine(...)` | a driver raising errors |
 
 ## Simulated instruments
@@ -97,10 +111,23 @@ one runs both in-process and distributed.
 ## This project's own tests
 
 ```console
-$ uv run pytest                         # everything; NATS tests skip without nats-server
-$ uv run pytest -m "not nats"           # in-process only
-$ FSM_CHAOS_SECONDS=120 uv run pytest tests/test_chaos.py
+$ uv run pytest -n auto --dist worksteal          # in parallel (pytest-xdist), ~30 s
+$ uv run pytest -n auto --dist worksteal --slow   # and the chaos test, like CI, ~45 s
+$ uv run pytest -m "not nats"                     # in-process only; NATS tests also skip
+                                                  # by themselves without nats-server
+$ uv run pytest tests/test_interrupt.py           # one file while you work on it
+$ FSM_CHAOS_SECONDS=120 uv run pytest tests/test_chaos.py   # a named file always runs
 ```
+
+Tests marked `slow` — the chaos test — are skipped unless you pass `--slow` or name their
+file. Most tests wait on timers (heartbeats, polls, ramps) rather than compute, so running
+them in parallel helps more than the number of cores suggests: about 2 minutes serially,
+30 s with four workers. `--dist worksteal` keeps the long tests (the CLI test, the
+examples) from piling up on one worker.
+
+CI runs the in-process tests on every supported Python version and on Windows, and
+everything — NATS, the browser, the chaos test (`--slow`, 20 s) — on the newest Python on
+Linux, where most of the time goes.
 
 The chaos test runs the lab across three processes while killing, restarting and
 disconnecting them at random, and checks that dead machines show DEAD in time, that every

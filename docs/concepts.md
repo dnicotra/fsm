@@ -60,15 +60,18 @@ share an instrument bus, say) in the same domain. Each domain sends its own hear
 
 ```mermaid
 flowchart LR
-    cmds(["commands, setting writes"]) --> Q["FIFO queue"] --> W["machine logic<br/>(event loop)"]
+    cmds(["commands, setting writes"]) --> Q["scheduler"] --> W["machine logic<br/>(event loop)"]
     W --> T["worker thread<br/>(your blocking calls)"]
     P["pollers<br/>read_x() every N s"] --> T
     W --> O["outbox"] --> pub(["state and parameter<br/>publications"])
     rel(["changes of related machines"]) --> R["rule evaluation"] --> Q
 ```
 
-- **One queue per machine.** Commands are processed strictly in arrival order and never
-  overlap with rule evaluation.
+- **One action at a time.** Commands are processed in arrival order, one at a time, and
+  never overlap with rule firings. While a command's callbacks run, the machine keeps
+  publishing its state and evaluating its rules: a rule that becomes enabled, an event
+  marked `.interrupts()` (like `stop`) or an `abort` interrupts the command
+  ([Long commands and interruption](guides/commands.md)).
 - **One worker thread per machine.** Plain (non-`async`) callbacks, `read_x()` and
   `write_x()` run there, so a driver that blocks for a second holds up only its own machine.
   Calls to one instrument never run concurrently, which is what most drivers expect.
@@ -129,7 +132,8 @@ Each proxy decides this on its own:
   after a missed update, when the machine's process restarted — the proxy asks for a
   snapshot. Until it arrives (usually milliseconds), the state is `UNKNOWN`.
 
-A slow command is **not** a dead machine: it raises `CommandTimeout`, nothing more.
+A slow command is **not** a dead machine: it raises `CommandTimeout`, nothing more (the
+command runs on; `abort` stops it).
 
 ## Ownership
 

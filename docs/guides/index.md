@@ -13,6 +13,11 @@ Task-oriented pages, each about one topic in depth.
     `.when()` and guards in depth, stale information, hysteresis, transitional states,
     rule loops.
 
+-   **[Long commands and interruption](commands.md)**
+
+    What a machine does while a command runs; rules, `stop` and `abort` interrupting it;
+    writing callbacks that can be interrupted.
+
 -   **[Parameters](parameters.md)**
 
     `Monitored` and `Setting`, types, validation, quality, deadbands, large values.

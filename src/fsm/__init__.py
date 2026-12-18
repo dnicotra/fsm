@@ -9,8 +9,9 @@ from __future__ import annotations
 from statemachine.exceptions import TransitionNotAllowed
 
 from ._compat import DistState as State
-from ._compat import when
+from ._compat import interrupts, when
 from .errors import (
+    CommandInterrupted,
     CommandRejected,
     CommandTimeout,
     DistError,
@@ -37,6 +38,7 @@ __all__ = [
     "UNKNOWN",
     "Child",
     "Children",
+    "CommandInterrupted",
     "CommandRejected",
     "CommandTimeout",
     "DistError",
@@ -61,6 +63,7 @@ __all__ = [
     "UnknownMachine",
     "__version__",
     "instance",
+    "interrupts",
     "predicate",
     "registry",
     "when",

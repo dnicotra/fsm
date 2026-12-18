@@ -12,6 +12,9 @@ Two apps share one :class:`UIBridge`:
 
 The browser never talks to the bus: it talks JSON over ``/ws`` to the bridge, which
 subscribes to exactly the machines the open page displays.
+
+Both apps refuse cross-site requests (:mod:`fsm.ui.security`, decision D18), so that a web
+page from elsewhere, open in a browser on a lab PC, cannot drive the machines.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import logging
 import re
 import socket
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,6 +44,7 @@ from ..proxies import DEAD, UNKNOWN, Directory, MachineHandle, RemoteMachine
 from ..runtime import short_repr
 from .diagram import render_svg
 from .panels import load_html_panels
+from .security import OriginGuard, new_token
 
 if TYPE_CHECKING:
     from ..ownership import Ownership
@@ -53,7 +58,9 @@ HERE = Path(__file__).parent
 FAULT_STATES = {"fault", "error", "tripped", "alarm", "interlock", DEAD}
 """States pinned at the top of the overview (plus DEAD)."""
 
-OVERVIEW_CONTROLS = {"exclude", "include", "manual"}
+OVERVIEW_CONTROLS = {"exclude", "include", "manual", "abort"}
+MUTATING_OPS = {"send", "set", "control", "take", "release"}
+"""WebSocket operations refused by a read-only overview."""
 LOCAL_CONTROLS = OVERVIEW_CONTROLS | {"force_state", "set_poll", "reconnect"}
 
 _PANEL_FOR = re.compile(r"<sm-panel\b[^>]*\bfor=\"([^\"]+)\"", re.IGNORECASE)
@@ -109,14 +116,18 @@ class UIBridge:
         user: str | None = None,
         title: str = "fsm",
         reload_interval: float = 0.3,
+        read_only: bool = False,
     ) -> None:
         self.directory = directory
         self.ownership = ownership
         self.runtime = runtime
         self.panels_dir = Path(panels_dir) if panels_dir else None
         host = socket.gethostname()
-        self.default_user = user or f"ui@{host}"
+        self.fixed_user = user
+        """Name every overview browser starts as; ``None``: ``ui@<browser address>``."""
         self.local_user = f"local@{host}"
+        self.read_only = read_only
+        """Overview refuses commands, setting writes and ownership changes."""
         self.title = title
         self.reload_interval = reload_interval
         self.connections: set[Connection] = set()
@@ -242,12 +253,21 @@ class UIBridge:
     async def handle(self, ws: WebSocket, local: bool) -> None:
         """Serve one browser connection."""
         await ws.accept()
-        conn = Connection(ws, local, self.local_user if local else self.default_user)
+        conn = Connection(ws, local, self.local_user if local else self.default_user(ws))
         self.connections.add(conn)
         sender = asyncio.get_running_loop().create_task(self._sender(conn))
+        read_only = self.read_only and not local
         try:
             await ws.send_text(
-                json.dumps({"t": "hello", "user": conn.user, "local": local, "names": self.names()})
+                json.dumps(
+                    {
+                        "t": "hello",
+                        "user": conn.user,
+                        "local": local,
+                        "read_only": read_only,
+                        "names": self.names(),
+                    }
+                )
             )
             while True:
                 msg = json.loads(await ws.receive_text())
@@ -296,7 +316,18 @@ class UIBridge:
         user = conn.user
         return MachineHandle(self.directory.get(name), user, lambda: user)
 
+    def default_user(self, ws: WebSocket) -> str:
+        """The name an overview browser starts as: ``ui@<its address>``, so that one
+        browser's ownership keeps the others out (unless they type the owner's name: this
+        is a guard against accidents, not an authentication)."""
+        if self.fixed_user:
+            return self.fixed_user
+        client = ws.client.host if ws.client is not None else "unknown"
+        return f"ui@{client}"
+
     async def _op(self, conn: Connection, op: str | None, msg: dict[str, Any]) -> Any:
+        if op in MUTATING_OPS and self.read_only and not conn.local:
+            raise PermissionError("this overview is read-only (fsm run --ui-read-only)")
         if op == "user":
             if not conn.local and msg.get("user"):
                 conn.user = str(msg["user"])[:64]
@@ -356,15 +387,28 @@ class UIBridge:
 # -- apps -------------------------------------------------------------------------------------
 
 
-def create_app(bridge: UIBridge, *, local: bool) -> FastAPI:
-    """Build the overview app (``local=False``) or the local expert app."""
+def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] = ()) -> FastAPI:
+    """Build the overview app (``local=False``) or the local expert app.
+
+    Both refuse cross-site requests (:class:`~fsm.ui.security.OriginGuard`). The local app
+    also answers only to loopback host names and requires its CSRF token on posts.
+    ``allowed_origins`` are extra origins the overview accepts, such as a reverse proxy's
+    public ``https://lab.example.org``.
+    """
     app = FastAPI(title=bridge.title, docs_url=None, redoc_url=None, openapi_url=None)
+    token = new_token() if local else None
+    app.add_middleware(
+        OriginGuard,
+        loopback_only=local,
+        token=token,
+        allowed_origins=() if local else allowed_origins,
+    )
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
     def page(request: Request, template: str, **ctx: Any) -> HTMLResponse:
         return templates.TemplateResponse(
-            request, template, {"title": bridge.title, "local": local, **ctx}
+            request, template, {"title": bridge.title, "local": local, "token": token, **ctx}
         )
 
     def remote_or_404(name: str) -> RemoteMachine:
@@ -518,7 +562,8 @@ def create_app(bridge: UIBridge, *, local: bool) -> FastAPI:
                     "manual": host.manual,
                     "excluded": sorted(host.excluded),
                     "owner": host.effective_owner(),
-                    "queue": host._queue.qsize(),
+                    "queue": host.pending_commands,
+                    "running": host.running,
                     "reconnect": hasattr(machine, "reconnect"),
                 }
             )
@@ -626,7 +671,8 @@ class UIServers:
         self.local.should_exit = True
         for t in self.tasks:
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(t, 5)
+                async with asyncio.timeout(5):
+                    await t
         await self.bridge.close()
 
 
@@ -638,15 +684,24 @@ async def serve_ui(
     panels: str | Path | None = None,
     *,
     title: str | None = None,
+    allowed_origins: Sequence[str] = (),
+    read_only: bool = False,
 ) -> UIServers:
     """Start the overview (on ``host:port``) and local (on ``127.0.0.1:local_port``) UIs
-    for a running runtime."""
+    for a running runtime.
+
+    ``allowed_origins``: origins, besides the overview's own address, whose pages may use
+    the overview (a reverse proxy's public origin, e.g. ``https://lab.example.org``).
+    ``read_only``: the overview shows everything but refuses commands, setting writes and
+    ownership changes (the local view is not affected).
+    """
     bridge = UIBridge(
         runtime.directory,
         runtime.ownership,
         runtime=runtime,
         panels_dir=panels,
         title=title or "fsm — " + ", ".join(runtime.domains),
+        read_only=read_only,
     )
     await bridge.start()
 
@@ -655,7 +710,7 @@ async def serve_ui(
             uvicorn.Config(app, host=bind, port=p, log_level="warning", lifespan="off", ws="auto")
         )
 
-    overview = server(create_app(bridge, local=False), host, port)
+    overview = server(create_app(bridge, local=False, allowed_origins=allowed_origins), host, port)
     local = server(create_app(bridge, local=True), "127.0.0.1", local_port)
     loop = asyncio.get_running_loop()
     tasks = [loop.create_task(overview.serve()), loop.create_task(local.serve())]

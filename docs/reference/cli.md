@@ -28,13 +28,17 @@ $ fsm run FILE [--domain D]... [--bus URL] [--ui] [--config deploy.yaml] [option
 | `--ui` | off | serve the web UI |
 | `--ui-port` | `8080` | overview port |
 | `--ui-host` | `0.0.0.0` | overview bind address |
+| `--ui-read-only` | off | the overview shows everything but refuses commands, setting writes and ownership changes (the local view is unaffected) |
+| `--ui-origin` | | extra origin allowed to use the overview, e.g. a reverse proxy's `https://lab.example.org` (repeatable); pages from any other site are refused |
 | `--local-port` | ui-port + 1 | local expert view port (always on 127.0.0.1) |
 | `--panels` | `panels/` next to FILE | directory of HTML panels |
 | `--prometheus` | | serve Prometheus metrics on this port |
 | `--log-level` | `INFO` | `DEBUG`, `INFO`, `WARNING`... |
 | `--debug` | off | debug logs and a loop-lag watchdog (warns above 100 ms) |
 
-The process runs until **Ctrl+C** or `SIGTERM`.
+The process runs until **Ctrl+C** or `SIGTERM`. Then it stops gracefully: running
+commands are interrupted and each machine's `fsm_shutdown()` hook is called (up to 10 s in
+all) before the process exits.
 
 ## `fsm tree`
 
@@ -71,7 +75,8 @@ $ fsm get PSU::PowerSupply.current --json
 ```
 
 A value whose quality is not `ok` is followed by `[error]` or `[stale]`. Large lists are
-abbreviated (`<list 1000x1000>`).
+abbreviated (`<list 1000x1000>`). Events marked `.interrupts()` are listed as
+`ramp_down (interrupts)`.
 
 ## `fsm send`
 
@@ -85,6 +90,21 @@ running
 
 Prints the machine's new state. Values are parsed as JSON when possible (`42`, `1.5`,
 `true`, `null`, `{...}`), otherwise taken as text.
+
+## `fsm abort`
+
+```console
+$ fsm abort MACHINE [--as USER]
+$ fsm abort HV::ch00
+HV::ch00: interrupted
+ramping
+```
+
+Interrupts the command the machine is running and drops the commands waiting behind it
+(their senders get `CommandInterrupted`); the machine stays in its current state. Prints
+`nothing to interrupt` when no command was running. Rule-fired transitions, setting writes
+and control actions are never interrupted. See
+[Long commands and interruption](../guides/commands.md#abort).
 
 ## `fsm set`
 

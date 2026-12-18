@@ -41,14 +41,17 @@ at once with "no responders" instead of timing out.
 
 `CommandMsg`
 :   `machine`, `kind` (`event`, `set`, `control`), `event`, `kwargs`, `sender`,
-    `owner_token`, `from_parent`, `id`. The reply has `ok`, `new_state`, `error_type`,
-    `error_msg`, `result`, `ignored`.
+    `owner_token`, `from_parent`, `id`. The reply has `ok`, `new_state`, `error_type`
+    (`CommandInterrupted` among others), `error_msg`, `result`, `ignored`, and
+    `interrupted` (a rule cut the callbacks short after the transition happened).
+    Control actions: `exclude`, `include`, `manual`, `abort`, and in the local view
+    `force_state`, `set_poll`, `reconnect`.
 
 `SnapshotReply`
 :   the full state: `state`, every parameter (`ParamValue`: `packed`, `quality`, `ts`,
     `error`, `omitted`), `seq`, `epoch`, owner, flags, and the machine's static description
-    (`MachineMeta`: states, transitions, events, automatic events, children, peers,
-    parameter metadata, panel layout).
+    (`MachineMeta`: states, transitions, events, automatic and interrupting events,
+    children, peers, parameter metadata, panel layout).
 
 `Heartbeat`
 :   `domain`, `machines` (the names it hosts), `interval`, `epoch`, `host`.
@@ -78,8 +81,9 @@ machine's domain makes it `UNKNOWN` and triggers a snapshot.
 
 ## Commands and ownership
 
-Commands to one machine are processed strictly in arrival order, in a queue shared with
-rule evaluation. Before running one, the owner side checks the **effective owner**: the
+Commands to one machine run one at a time in arrival order; interrupting events and
+`abort` go first and may interrupt the running command, and rule cascades run before the
+next command (decision D17). Before running one, the owner side checks the **effective owner**: the
 machine's own lease, else (walking up `parent.*` links that are not excluded) its parent's.
 The command passes if there is no owner or `owner_token` equals it. A command from a parent
 carries the parent's effective owner as its token.

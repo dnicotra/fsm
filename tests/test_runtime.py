@@ -156,3 +156,40 @@ async def test_tree_context_manager_and_names() -> None:
         assert "FAST::Fast" in await tree.names()
         fast = await tree.get("FAST::Fast")
         await eventually(lambda: fast.params.ticks.value is not None)
+
+
+async def test_decorated_callbacks_run_when_hosted(tree_factory: TreeFactory) -> None:
+    """Callbacks attached with ``@event.on`` are called as they were attached (they used
+    to fail with "missing 1 required positional argument: 'self'" once hosted)."""
+
+    class Decorated(DistributedStateMachine, domain="DECO"):
+        a = State(initial=True)
+        b = State()
+        go = a.to(b)
+        back = b.to(a)
+
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            super().__init__()
+
+        @go.on
+        def sync_deco(self) -> None:
+            self.calls.append(f"sync in {threading.current_thread().name}")
+
+        @back.on
+        async def async_deco(self) -> None:
+            await asyncio.sleep(0)
+            self.calls.append("async")
+
+        def on_go(self) -> None:  # by name: offloaded to the worker thread
+            self.calls.append(f"named in {threading.current_thread().name}")
+
+    tree = await tree_factory(Decorated, hb_interval=0.1)
+    m = await tree.get("DECO::Decorated")
+    assert await m.send("go") == "b"
+    assert await m.send("back") == "a"
+    calls = tree.machine("DECO::Decorated").calls
+    assert calls[-1] == "async"
+    assert any(c.startswith("named in fsm-") for c in calls)
+    # decorated sync callbacks are not offloaded (decision D7): they run on the loop
+    assert "sync in MainThread" in calls

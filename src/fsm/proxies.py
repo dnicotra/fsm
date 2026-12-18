@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from .errors import (
+    CommandInterrupted,
     CommandRejected,
     CommandTimeout,
     MachineDead,
@@ -160,6 +161,7 @@ def raise_for_reply(reply: CommandReply, cmd: CommandMsg) -> None:
         "SettingRejected": SettingRejected,
         "RuleLoopError": RuleLoopError,
         "CommandRejected": CommandRejected,
+        "CommandInterrupted": CommandInterrupted,
         "MachineDead": MachineDead,
     }
     cls = mapping.get(etype)
@@ -242,7 +244,8 @@ class RemoteMachine:
     async def wait_ready(self, timeout: float = SNAPSHOT_TIMEOUT * 2) -> None:
         """Wait until the first snapshot (or a DEAD verdict) is in."""
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._ready.wait(), timeout)
+            async with asyncio.timeout(timeout):  # not wait_for: see MachineHost._worker
+                await self._ready.wait()
 
     # -- resync -------------------------------------------------------------------------
 
@@ -578,6 +581,22 @@ class _RelParamRef(ParamPredicates):
         p = proxy.params[self.name]
         return p.value, p.quality, p.limits
 
+    def _unreliable(self, machine: Any) -> bool | None:
+        proxy = self.rel.__get__(machine, type(machine))
+        if getattr(proxy, "excluded", False):
+            return False  # left out of the parent's rules, like is_dead()
+        if proxy.state == UNKNOWN:
+            return None  # resynchronising: neither trust nor distrust yet
+        if proxy.is_dead():
+            return True
+        p = proxy.params[self.name]
+        pv = p._pv
+        if pv is None:
+            return True  # no such parameter on that machine: nothing to trust
+        if pv.omitted:
+            return None  # too large for the snapshot, being fetched
+        return bool(pv.quality != "ok")
+
 
 class _ClassParams:
     def __init__(self, rel: Relationship) -> None:
@@ -865,6 +884,13 @@ class _CommandingProxy(_BaseProxy):
         reply = await self._remote.command(self._command_msg("control", action, kwargs), timeout)
         return reply.result
 
+    async def abort(self, timeout: float = DEFAULT_TIMEOUT) -> bool:
+        """Interrupt the command the machine is running and drop the commands waiting
+        behind it (their senders get :class:`~fsm.errors.CommandInterrupted`). Does not
+        wait in line. Returns whether a running command was interrupted. Automatic
+        transitions, setting writes and control actions are never interrupted."""
+        return bool(await self.control("abort", timeout=timeout))
+
 
 class ChildProxy(_CommandingProxy):
     """Proxy returned by a :class:`Child` attribute on a hosted machine."""
@@ -905,6 +931,12 @@ class ChildProxy(_CommandingProxy):
             log.info("%s: not sending %r to excluded child %s", self._parent, event, self.name)
             return None
         return await super().send(event, timeout=timeout, **kwargs)
+
+    async def abort(self, timeout: float = DEFAULT_TIMEOUT) -> bool:
+        """``abort`` (skipped, returning ``False``, if this child is excluded)."""
+        if self.excluded:
+            return False
+        return await super().abort(timeout=timeout)
 
 
 class ChildrenProxy:
@@ -1033,7 +1065,8 @@ class MachineHandle(_CommandingProxy):
 
         self.remote.add_listener(listener)
         try:
-            await asyncio.wait_for(fired.wait(), timeout)
+            async with asyncio.timeout(timeout):
+                await fired.wait()
         except TimeoutError:
             raise TimeoutError(
                 f"{self.name} did not reach {states} within {timeout} s (is {self.state})"
