@@ -145,6 +145,10 @@ class _Transition:
     event: str
     source: str
     target: str
+    sender: str | None = None
+    """Who caused it: the command's sender, or ``"rule"``. Recorded when the transition
+    happens, because the state may be published by the scheduler before the action that
+    caused it has ended."""
 
 
 class _TransitionListener:
@@ -425,13 +429,25 @@ class MachineHost:
                 log.debug("%s: publish failed: %s", self.name, err)
 
     def _record_transition(self, event: str, source: str, target: str) -> None:
-        self._transitions.append(_Transition(event, source, target))
+        self._transitions.append(_Transition(event, source, target, self._cause()))
         if self.started:
             self._flush_pending = True
             self.request_evaluate()
             self._wake.set()
 
+    def _cause(self) -> str | None:
+        """Who is acting on the machine right now: ``"rule"`` during a rule cascade, the
+        sender during a command, ``None`` outside an action."""
+        action = self._action
+        if action is None:
+            return None
+        if action.kind == "rules":
+            return "rule"
+        return action.job.cmd.sender if action.job is not None else None
+
     def _publish_state(self, force: bool = False, sender: str | None = None) -> None:
+        """Publish the state if it changed. Each transition carries its own sender;
+        ``sender`` is for transitions that have none, and for publications without one."""
         assert self.machine is not None
         transitions, self._transitions = self._transitions, []
         key = (self.state, self.effective_owner(), tuple(sorted(self.excluded)), self.manual)
@@ -440,11 +456,14 @@ class MachineHost:
         self._last_published = key
         last = transitions[-1] if transitions else None
         for tr in transitions:
+            by = tr.sender or sender
             self.log(
                 "info",
                 f"transition {tr.source} -> {tr.target} on {tr.event}"
-                + (f" (from {sender})" if sender else ""),
+                + (f" (from {by})" if by else ""),
             )
+        if last is not None and last.sender:
+            sender = last.sender
         self.seq += 1
         msg = StateMsg(
             machine=self.name,
@@ -820,7 +839,7 @@ class MachineHost:
         entered = self.state != before
         if entered and not self._transitions:
             # the target was entered but the transition's after-callbacks were cut short
-            self._transitions.append(_Transition(cmd.event, before, self.state))
+            self._transitions.append(_Transition(cmd.event, before, self.state, cmd.sender))
         text = f"{_describe(cmd)} interrupted by {action.interrupted_by} in state {self.state}"
         self.log("warning", text)
         if entered and action.by_rule:
@@ -1168,7 +1187,7 @@ class MachineHost:
                 raise CommandRejected(f"{self.name} has no state {state!r}")
             old = self.state
             self.machine.current_state_value = _state_value(self.machine, state)
-            self._transitions.append(_Transition("<forced>", old, state))
+            self._transitions.append(_Transition("<forced>", old, state, cmd.sender))
             self.log("warning", f"FORCED state {old} -> {state} by {cmd.sender or '?'}")
             self.request_evaluate()
             return state
