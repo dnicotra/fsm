@@ -160,6 +160,7 @@ deliberately small: no historian, no alarm system, no free-standing datapoints, 
 authentication. If you need those, you probably need [Tango or EPICS](why-not-tango-epics.md).
 
 ```console
-$ pip install -e ".[nats,ui]"                  # from a clone of the repository
-$ labfsm run examples/lab/lab.py --ui              # open http://localhost:8080
+$ pip install "labfsm[nats,ui]"
+$ git clone https://github.com/dnicotra/labfsm.git && cd labfsm      # for the examples
+$ labfsm run examples/lab/lab.py --ui                               # open http://localhost:8080
 ```

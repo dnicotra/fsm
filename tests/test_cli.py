@@ -196,3 +196,11 @@ def test_missing_file_is_a_usage_error(
     assert result.exit_code == 2, result.output
     assert message in result.stderr
     assert not isinstance(result.exception, FileNotFoundError)
+
+
+def test_version() -> None:
+    from labfsm import __version__
+
+    result = CliRunner().invoke(cli_module.app, ["--version"])
+    assert result.exit_code == 0
+    assert result.output.strip() == f"labfsm {__version__}"

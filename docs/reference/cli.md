@@ -2,6 +2,8 @@
 
 ```console
 $ labfsm --help
+$ labfsm --version
+labfsm 1.0.0
 ```
 
 `labfsm run` hosts machines; every other command is a **client** of a running system.

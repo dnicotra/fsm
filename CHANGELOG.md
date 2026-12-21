@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-labfsm has not been released yet: everything below is in the first release. The changes
-listed before the development history were made after the core was complete; the notes
-under [Upgrading from a development checkout](#upgrading-from-a-development-checkout) are
-for code written against an earlier commit.
+## 1.0.0 — 2026-12-21
+
+The first release. Everything below is in it. The changes listed before the development
+history were made after the core was complete; the notes under
+[Upgrading from a development checkout](#upgrading-from-a-development-checkout) are for code
+written against an earlier commit.
 
 ### Renamed to `labfsm`
 
@@ -19,6 +21,7 @@ for code written against an earlier commit.
 ### Added
 
 - **License**: labfsm is released under the MIT License (`LICENSE`).
+- `labfsm --version`.
 - **Interruptible commands** (decision D17). A long command no longer freezes its machine:
   state publication stays current, rules are evaluated while its callbacks run, and an
   automatic transition that becomes enabled interrupts it (opt out with
