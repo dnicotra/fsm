@@ -44,7 +44,12 @@ log = logging.getLogger("labfsm.exporters")
 
 def on_parameter_change(runtime: DomainRuntime, callback: Callable[[ParameterChange], Any]) -> None:
     """Register ``callback(change)`` for every parameter change of ``runtime``'s machines
-    (sync or async). Same as ``runtime.on_parameter_change(callback)``."""
+    (sync or async). Same as ``runtime.on_parameter_change(callback)``.
+
+    Args:
+        runtime: The runtime whose machines are watched.
+        callback: Called with a :class:`~labfsm.ParameterChange`; may be ``async``.
+    """
     runtime.on_parameter_change(callback)
 
 
@@ -72,6 +77,10 @@ def influx_line(change: ParameterChange, measurement: str = "fsm") -> str | None
 
     >>> influx_line(ParameterChange("PSU::ps1", "voltage", 12.5, "ok", 1.5, "V"))
     'fsm,machine=PSU::ps1,param=voltage,quality=ok,unit=V value=12.5 1500000000'
+
+    Args:
+        change: The parameter change.
+        measurement: Influx measurement name.
     """
     value = _field(change.value)
     if value is None:
@@ -101,6 +110,13 @@ class InfluxLineExporter:
         flush_interval: float = 1.0,
         max_batch: int = 5000,
     ) -> None:
+        """
+        Args:
+            write: Called with a batch of newline-terminated lines; it may block.
+            measurement: Influx measurement name of every line.
+            flush_interval: Seconds between two flushes.
+            max_batch: Most lines kept between flushes; the oldest are dropped beyond it.
+        """
         self.write = write
         self.measurement = measurement
         self.flush_interval = flush_interval
@@ -112,7 +128,16 @@ class InfluxLineExporter:
     def to_influxdb(
         cls, url: str, *, org: str, bucket: str, token: str, **kwargs: Any
     ) -> InfluxLineExporter:
-        """An exporter posting to an InfluxDB v2 ``/api/v2/write`` endpoint."""
+        """An exporter posting to an InfluxDB v2 ``/api/v2/write`` endpoint.
+
+        Args:
+            url: Base URL of the InfluxDB server (``http://influx:8086``).
+            org: InfluxDB organisation.
+            bucket: Bucket to write to.
+            token: API token with write access to ``bucket``.
+            **kwargs: Passed to the constructor (``measurement``, ``flush_interval``,
+                ``max_batch``).
+        """
         from urllib.parse import urlencode
 
         endpoint = f"{url.rstrip('/')}/api/v2/write?" + urlencode(
@@ -132,6 +157,11 @@ class InfluxLineExporter:
         return cls(post, **kwargs)
 
     def __call__(self, change: ParameterChange) -> None:
+        """Buffer ``change`` as one line (values with no line-protocol form are skipped).
+
+        Args:
+            change: The parameter change.
+        """
         line = influx_line(change, self.measurement)
         if line is not None:
             self._lines.append(line)
@@ -139,7 +169,11 @@ class InfluxLineExporter:
                 del self._lines[: len(self._lines) - self.max_batch]
 
     def attach(self, runtime: DomainRuntime) -> InfluxLineExporter:
-        """Register on ``runtime`` and start the flush loop."""
+        """Register on ``runtime`` and start the flush loop.
+
+        Args:
+            runtime: A started runtime.
+        """
         runtime.on_parameter_change(self)
         self._task = asyncio.get_running_loop().create_task(self._run())
         return self
@@ -184,6 +218,12 @@ class PrometheusExporter:
     """
 
     def __init__(self, port: int = 9108, host: str = "0.0.0.0") -> None:
+        """
+        Args:
+            port: TCP port to serve on (``0`` picks a free one; see ``port`` after
+                :meth:`attach`).
+            host: Address to bind.
+        """
         self.port = port
         self.host = host
         self.values: dict[tuple[str, str], tuple[float, str, str | None]] = {}
@@ -191,7 +231,11 @@ class PrometheusExporter:
         self._server: asyncio.Server | None = None
 
     def on_param(self, change: ParameterChange) -> None:
-        """Record a parameter change."""
+        """Record a parameter change.
+
+        Args:
+            change: The parameter change; non-numeric values are ignored.
+        """
         value = change.value
         if isinstance(value, bool):
             value = float(value)
@@ -203,7 +247,11 @@ class PrometheusExporter:
             )
 
     def on_state(self, msg: StateMsg) -> None:
-        """Record a state publication."""
+        """Record a state publication.
+
+        Args:
+            msg: The state publication.
+        """
         self.states[msg.machine] = msg.state
 
     def render(self) -> str:
@@ -250,7 +298,11 @@ class PrometheusExporter:
             writer.close()
 
     async def attach(self, runtime: DomainRuntime) -> PrometheusExporter:
-        """Register on ``runtime``, seed current values, and start serving."""
+        """Register on ``runtime``, seed current values, and start serving.
+
+        Args:
+            runtime: A started runtime.
+        """
         runtime.on_parameter_change(self.on_param)
         runtime.on_state_change(self.on_state)
         from .params import param_state

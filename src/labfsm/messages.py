@@ -91,7 +91,11 @@ CHUNK_ITEMS = 4096
 
 
 def chunk_len(value: Any) -> int:
-    """How many top-level items of a sequence to process per step."""
+    """How many top-level items of a sequence to process per step.
+
+    Args:
+        value: A sequence.
+    """
     if len(value) == 0:
         return CHUNK_ITEMS
     first = value[0]
@@ -100,7 +104,11 @@ def chunk_len(value: Any) -> int:
 
 
 def array_header(n: int) -> bytes:
-    """msgpack header of an array of ``n`` items."""
+    """msgpack header of an array of ``n`` items.
+
+    Args:
+        n: Number of items.
+    """
     header: bytes = msgpack.Packer().pack_array_header(n)
     return header
 
@@ -111,6 +119,9 @@ def pack_value(value: Any) -> bytes:
     Large lists are encoded in chunks: the result is identical to one ``packb`` call, but
     the interpreter can switch threads between chunks, so encoding in a worker thread does
     not hold the GIL (and stall the event loop) for the whole value.
+
+    Args:
+        value: Any msgpack-encodable value.
     """
     if isinstance(value, list | tuple) and len(value) > CHUNK_ITEMS // 16:
         step = chunk_len(value)
@@ -131,7 +142,11 @@ LARGE_VALUE = 64 * 1024
 
 def dispose_value(value: Any) -> None:
     """Empty a large list we own in small steps, so freeing it (in a worker thread) never
-    holds the GIL for long."""
+    holds the GIL for long.
+
+    Args:
+        value: A list no one else uses; other values are left alone.
+    """
     if isinstance(value, list) and len(value) > 256:
         step = chunk_len(value)
         while value:
@@ -139,7 +154,11 @@ def dispose_value(value: Any) -> None:
 
 
 def unpack_value(packed: bytes | None) -> Any:
-    """Inverse of :func:`pack_value` (``None`` stays ``None``)."""
+    """Inverse of :func:`pack_value` (``None`` stays ``None``).
+
+    Args:
+        packed: msgpack bytes, or ``None``.
+    """
     return None if packed is None else msgpack.unpackb(packed, raw=False)
 
 
@@ -177,12 +196,21 @@ class ParamValue(BaseModel):
     omitted: bool = False
 
     def without_value(self, omitted: bool = False) -> ParamValue:
-        """A copy without the value (``omitted`` marks it as left out of a snapshot)."""
+        """A copy without the value (``omitted`` marks it as left out of a snapshot).
+
+        Args:
+            omitted: Mark the copy as left out of a snapshot.
+        """
         return ParamValue(quality=self.quality, ts=self.ts, error=self.error, omitted=omitted)
 
     @classmethod
     def of(cls, value: Any, **kwargs: Any) -> ParamValue:
-        """Build from a plain value."""
+        """Build from a plain value.
+
+        Args:
+            value: The plain value (``None``: unknown).
+            **kwargs: The other fields (``quality``, ``ts``, ``error``).
+        """
         return cls(packed=None if value is None else pack_value(value), **kwargs)
 
     @cached_property
@@ -297,11 +325,20 @@ class ParentLink(BaseModel):
 
 
 def encode(msg: BaseModel) -> bytes:
-    """Serialise a message to msgpack bytes."""
+    """Serialise a message to msgpack bytes.
+
+    Args:
+        msg: Any message model.
+    """
     data: bytes = msgpack.packb(msg.model_dump(mode="python"), use_bin_type=True)
     return data
 
 
 def decode(model: type[M], data: bytes) -> M:
-    """Deserialise msgpack bytes into ``model``."""
+    """Deserialise msgpack bytes into ``model``.
+
+    Args:
+        model: The message class expected.
+        data: msgpack bytes.
+    """
     return model.model_validate(msgpack.unpackb(data, raw=False))

@@ -76,6 +76,10 @@ class WhenTransitionList(TransitionList):
         With ``interrupt`` (the default) the rule also interrupts a command whose
         callbacks are still running when the rule becomes enabled; ``interrupt=False``
         lets the command finish first.
+
+        Args:
+            predicate: A :class:`~labfsm.Predicate` over the machine.
+            interrupt: Whether the rule interrupts a running command.
         """
         from .rules import Predicate as _Predicate
 
@@ -93,6 +97,11 @@ class WhenTransitionList(TransitionList):
         return self
 
     def __or__(self, other: Any) -> WhenTransitionList:
+        """``a | b``: one event for both transition lists, keeping their rules and interrupt marks.
+
+        Args:
+            other: Transitions to add.
+        """
         result = WhenTransitionList(self.transitions)
         result.add_transitions(other)
         result.fsm_parts = self.fsm_parts + tuple(getattr(other, "fsm_parts", ()))
@@ -114,19 +123,33 @@ def when(
     """Function form of ``.when()``: ``trip = when(on.to(fault), current.above(2))``.
 
     Works on any ``TransitionList``, including ones built inside nested state bodies.
+
+    Args:
+        transitions: The transitions to fire (``on.to(fault)``).
+        predicate: A :class:`~labfsm.Predicate` over the machine.
+        interrupt: Whether the rule interrupts a running command (see
+            :meth:`WhenTransitionList.when`).
     """
     return _as_when_list(transitions).when(predicate, interrupt=interrupt)
 
 
 def interrupts(transitions: TransitionList) -> WhenTransitionList:
-    """Function form of ``.interrupts()``: ``stop = interrupts(on.to(off))``."""
+    """Function form of ``.interrupts()``: ``stop = interrupts(on.to(off))``.
+
+    Args:
+        transitions: The transitions whose event interrupts a running command.
+    """
     return _as_when_list(transitions).interrupts()
 
 
 async def enabled_event_ids(machine: Any) -> set[str]:
     """Ids of the events enabled in the machine's current configuration, guards
     (``cond``/``unless``) included. Uses the engine directly: the public
-    ``enabled_events()`` cannot be awaited from a running event loop."""
+    ``enabled_events()`` cannot be awaited from a running event loop.
+
+    Args:
+        machine: A python-statemachine machine.
+    """
     result = machine._engine.enabled_events()
     if inspect.isawaitable(result):
         result = await result
@@ -137,18 +160,38 @@ class _WhenBuilder:
     """Wraps the library's ``_ToState``/``_FromState`` builders."""
 
     def __init__(self, builder: Any) -> None:
+        """
+        Args:
+            builder: The library's ``state.to`` / ``state.from_`` builder.
+        """
         self._builder = builder
 
     def _wrap(self, tl: TransitionList) -> WhenTransitionList:
         return WhenTransitionList(tl.transitions)
 
     def __call__(self, *states: Any, **kwargs: Any) -> WhenTransitionList:
+        """``state.to(other, ...)``: build the transitions.
+
+        Args:
+            *states: Target (``to``) or source (``from_``) states.
+            **kwargs: Transition options (``cond``, ``on``, ``event``...).
+        """
         return self._wrap(self._builder(*states, **kwargs))
 
     def itself(self, **kwargs: Any) -> WhenTransitionList:
+        """``state.to.itself(...)``: a self-transition.
+
+        Args:
+            **kwargs: Transition options (``cond``, ``on``, ``event``...).
+        """
         return self._wrap(self._builder.itself(**kwargs))
 
     def any(self, **kwargs: Any) -> WhenTransitionList:
+        """``state.from_.any(...)``: a transition from every state.
+
+        Args:
+            **kwargs: Transition options (``cond``, ``on``, ``event``...).
+        """
         return self._wrap(self._builder.any(**kwargs))
 
 
@@ -161,10 +204,14 @@ class DistState(State):
 
     @property
     def to(self) -> _WhenBuilder:  # type: ignore[override]
+        """``state.to(target)``, returning transitions that also take ``.when()`` and
+        ``.interrupts()``."""
         return _WhenBuilder(State.to.fget(self))  # type: ignore[attr-defined]
 
     @property
     def from_(self) -> _WhenBuilder:  # type: ignore[override]
+        """``state.from_(source)``, returning transitions that also take ``.when()`` and
+        ``.interrupts()``."""
         return _WhenBuilder(State.from_.fget(self))  # type: ignore[attr-defined]
 
 
@@ -172,6 +219,12 @@ class StateNamespace(dict[str, Any]):
     """Class-body namespace that upgrades plain ``State`` objects to :class:`DistState`."""
 
     def __setitem__(self, key: str, value: Any) -> None:
+        """Store ``value``, upgrading a plain ``State`` in place.
+
+        Args:
+            key: Attribute name.
+            value: Attribute value; a plain ``State`` becomes a :class:`DistState`.
+        """
         if type(value) is State:
             value.__class__ = DistState
         super().__setitem__(key, value)
@@ -218,6 +271,9 @@ def label_predicate_guards(cls: type) -> None:
     before relationship descriptors know their attribute names; once the class is built,
     replace the placeholder (``_fsm_pred_N``) with the predicate's description, e.g.
     ``vacuum.is_('good')``. Only the label changes: guards are resolved by object.
+
+    Args:
+        cls: A machine class, once built.
     """
     from .rules import Predicate
 
@@ -233,6 +289,10 @@ def action_callback_names(cls: type, *, include_async: bool = False) -> list[str
     with ``include_async`` the ``async def`` ones too.
 
     Guards (``cond``/``unless``) are not included: they must stay quick and synchronous.
+
+    Args:
+        cls: A machine class.
+        include_async: Also list the ``async def`` actions.
     """
     from statemachine.callbacks import SpecReference
 
@@ -261,7 +321,12 @@ def make_offloaded(method: Callable[..., Any], runner: Callable[..., Any]) -> Ca
     """Wrap bound ``method`` into an async function with the same signature that runs it
     through ``runner(fn, *args, **kwargs)``: for a sync method an awaitable thread-pool
     call, for an async one a wrapper that awaits it (the runtime uses both to know when a
-    user callback is running)."""
+    user callback is running).
+
+    Args:
+        method: A bound method of the machine.
+        runner: Awaitable runner, called as ``runner(fn, *args, **kwargs)``.
+    """
 
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         return await runner(method, *args, **kwargs)

@@ -39,7 +39,11 @@ __all__ = ["DeployConfig", "load_config", "load_module", "machine_specs", "selec
 
 def load_module(path: str | Path) -> ModuleType:
     """Import a machine file by path (its directory is put on ``sys.path`` so it can import
-    its neighbours)."""
+    its neighbours).
+
+    Args:
+        path: The Python file.
+    """
     path = Path(path).resolve()
     if not path.exists():
         raise FileNotFoundError(path)
@@ -59,7 +63,12 @@ def load_module(path: str | Path) -> ModuleType:
 
 
 def machine_specs(module: ModuleType) -> list[MachineSpec]:
-    """The machines a module asks to host."""
+    """The machines a module asks to host.
+
+    Args:
+        module: A loaded machine file. Its ``MACHINES`` list if it has one, else every
+            machine class it defines with a domain and states.
+    """
     declared = getattr(module, "MACHINES", None)
     if declared is not None:
         return [as_spec(m) for m in declared]
@@ -81,13 +90,21 @@ class DeployConfig:
     """Parsed ``deploy.yaml``."""
 
     bus: str | None = None
+    """Bus URL, used when ``--bus`` is not given."""
     hb_interval: float | None = None
+    """Heartbeat period, used when ``--hb-interval`` is not given."""
     domains: dict[str, str] = field(default_factory=dict)
+    """``{domain: host name}``: where each domain runs."""
     machines: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Constructor keyword arguments by full machine name (with ``class``: a new instance)."""
 
 
 def load_config(path: str | Path | None) -> DeployConfig:
-    """Read a ``deploy.yaml`` (an empty config if ``path`` is ``None``)."""
+    """Read a ``deploy.yaml`` (an empty config if ``path`` is ``None``).
+
+    Args:
+        path: The YAML file, or ``None``.
+    """
     if path is None:
         return DeployConfig()
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
@@ -102,7 +119,13 @@ def load_config(path: str | Path | None) -> DeployConfig:
 def apply_config(
     specs: list[MachineSpec], config: DeployConfig, module: ModuleType
 ) -> list[MachineSpec]:
-    """Merge per-instance constructor kwargs (and extra instances) from ``config``."""
+    """Merge per-instance constructor kwargs (and extra instances) from ``config``.
+
+    Args:
+        specs: The module's machines.
+        config: The deployment config.
+        module: The machine file (classes named in the config are looked up there).
+    """
     by_name = {s.full_name: s for s in specs}
     out = list(specs)
     for full, kwargs in config.machines.items():
@@ -123,7 +146,13 @@ def apply_config(
 def select_specs(
     specs: list[MachineSpec], domains: list[str] | None, config: DeployConfig
 ) -> list[MachineSpec]:
-    """Keep the machines of ``domains`` (or of the domains mapped to this host)."""
+    """Keep the machines of ``domains`` (or of the domains mapped to this host).
+
+    Args:
+        specs: Every machine of the module.
+        domains: Domains to host (``None``: the ones the config maps to this host name, else all).
+        config: The deployment config.
+    """
     wanted: set[str] | None = set(domains) if domains else None
     if wanted is None and config.domains:
         here = {socket.gethostname(), socket.getfqdn(), "localhost"}

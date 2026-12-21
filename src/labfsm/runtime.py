@@ -91,11 +91,17 @@ class ParameterChange:
     """Passed to ``on_parameter_change`` callbacks (see :mod:`labfsm.exporters`)."""
 
     machine: str
+    """Full machine name."""
     param: str
+    """Parameter name."""
     value: Any
+    """The new value."""
     quality: str
+    """``ok`` or ``error``."""
     ts: float
+    """Time of the change (Unix seconds)."""
     unit: str | None = None
+    """The parameter's unit."""
 
 
 @dataclass
@@ -136,8 +142,11 @@ class LogRecord:
     """One entry of a host's local log (shown in the local expert view)."""
 
     ts: float
+    """Time of the entry (Unix seconds)."""
     level: str
+    """Log level name (``"INFO"``...)."""
     message: str
+    """The text."""
 
 
 @dataclass
@@ -165,6 +174,11 @@ class MachineHost:
     """Hosts one machine instance inside a :class:`DomainRuntime`."""
 
     def __init__(self, runtime: DomainRuntime, spec: MachineSpec) -> None:
+        """
+        Args:
+            runtime: The runtime hosting the machine.
+            spec: How to build the machine.
+        """
         self.runtime = runtime
         self.spec = spec
         self.name = spec.full_name
@@ -254,7 +268,11 @@ class MachineHost:
     async def shut_down(self, timeout: float) -> None:
         """Graceful part of a stop: stop serving commands, interrupt the running command
         (a running rule cascade may finish), stop polling, then call the machine's
-        ``fsm_shutdown()`` hook, all within ``timeout`` seconds."""
+        ``fsm_shutdown()`` hook, all within ``timeout`` seconds.
+
+        Args:
+            timeout: Seconds allowed for all of it.
+        """
         machine = self.machine
         if machine is None or not self.started:
             return
@@ -319,7 +337,12 @@ class MachineHost:
     # -- helpers ------------------------------------------------------------------------
 
     def log(self, level: str, message: str) -> None:
-        """Log to ``labfsm.runtime`` and to the local expert log."""
+        """Log to ``labfsm.runtime`` and to the local expert log.
+
+        Args:
+            level: Log level name (``"INFO"``, ``"WARNING"``...).
+            message: The text.
+        """
         self.local_log.append(LogRecord(time.time(), level, message))
         getattr(log, level if level != "warn" else "warning")("%s: %s", self.name, message)
 
@@ -333,7 +356,11 @@ class MachineHost:
             return False
 
     def call_soon_threadsafe(self, fn: Callable[[], Any]) -> None:
-        """Run ``fn`` on this host's event loop."""
+        """Run ``fn`` on this host's event loop.
+
+        Args:
+            fn: Called without arguments.
+        """
         assert self.loop is not None
         self.loop.call_soon_threadsafe(fn)
 
@@ -344,14 +371,24 @@ class MachineHost:
 
     async def run_blocking(self, call: Callable[[], R]) -> R:
         """Run ``call()`` in this machine's worker thread (in the caller's context, so
-        that a command's callbacks see its interrupt flag)."""
+        that a command's callbacks see its interrupt flag).
+
+        Args:
+            call: Called without arguments.
+        """
         ctx = contextvars.copy_context()
         return await asyncio.wrap_future(self.worker.submit(functools.partial(ctx.run, call)))
 
     async def run_callback(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Run a user action callback (enter/exit/before/on/after): ``async def`` ones on
         the event loop, others in the worker thread. Tracks that a callback is running:
-        only then can a rule interrupt a command."""
+        only then can a rule interrupt a command.
+
+        Args:
+            fn: The user's callback.
+            *args: Its positional arguments.
+            **kwargs: Its keyword arguments.
+        """
         self._callback_depth += 1
         try:
             if inspect.iscoroutinefunction(fn):
@@ -372,7 +409,12 @@ class MachineHost:
         """``fsm_sleep()`` in the worker thread: wait, running meanwhile the blocking calls
         queued for the thread (parameter reads above all), so that rules keep seeing fresh
         values during a long blocking callback; driver calls still never overlap.
-        Raises :class:`CommandInterrupted` as soon as ``token`` is set."""
+        Raises :class:`CommandInterrupted` as soon as ``token`` is set.
+
+        Args:
+            seconds: How long to sleep.
+            token: The running command's interrupt flag, or ``None``.
+        """
         if self.worker.wait(seconds, token):
             raise CommandInterrupted(f"{self.name}: command interrupted")
 
@@ -487,6 +529,9 @@ class MachineHost:
         A value too large for the bus is not published: the parameter is published with
         quality ``error`` and the reason instead (once, not on every poll), and keeps its
         value locally.
+
+        Args:
+            name: Parameter name.
         """
         assert self.machine is not None
         st = param_state(self.machine, name)
@@ -548,7 +593,11 @@ class MachineHost:
     # -- snapshot -----------------------------------------------------------------------
 
     def param_value(self, name: str) -> ParamValue:
-        """Current value of parameter ``name`` as it is shipped (too-large values left out)."""
+        """Current value of parameter ``name`` as it is shipped (too-large values left out).
+
+        Args:
+            name: Parameter name.
+        """
         assert self.machine is not None
         st = param_state(self.machine, name)
         if st.too_large:
@@ -560,7 +609,11 @@ class MachineHost:
     def snapshot(self, with_meta: bool = True) -> SnapshotReply:
         """Full current state, fitted under the bus's size limit: parameter values that do
         not fit are marked ``omitted`` (proxies fetch them one by one), so the state of a
-        machine can always be synchronised."""
+        machine can always be synchronised.
+
+        Args:
+            with_meta: Include the machine's static metadata.
+        """
         assert self.machine is not None
         params = {name: self.param_value(name) for name in self.cls.fsm_params}
         reply = self._snapshot(params, with_meta)
@@ -625,7 +678,11 @@ class MachineHost:
         return data
 
     async def submit(self, cmd: CommandMsg) -> CommandReply:
-        """Run a command through the scheduler without the transport (local UI, tests)."""
+        """Run a command through the scheduler without the transport (local UI, tests).
+
+        Args:
+            cmd: The command.
+        """
         future: asyncio.Future[CommandReply] = asyncio.get_running_loop().create_future()
         self._enqueue(cmd, future)
         return await future
@@ -1034,7 +1091,13 @@ class MachineHost:
 
     async def set_param(self, name: str, value: Any, sender: str = "") -> Any:
         """Validate and write Setting ``name`` (owner side). Returns the accepted value
-        (``None`` for a large value, which is not echoed back)."""
+        (``None`` for a large value, which is not echoed back).
+
+        Args:
+            name: Name of a Setting.
+            value: The value to validate and write.
+            sender: Who asked, for the logs.
+        """
         assert self.machine is not None
         param = self.cls.fsm_params.get(name)
         if not isinstance(param, Setting):
@@ -1143,7 +1206,12 @@ class MachineHost:
             await asyncio.sleep(max(0.0, every - st.last_poll_duration))
 
     def set_poll_interval(self, name: str, every: float | None) -> None:
-        """Change a parameter's poll interval at runtime (expert action)."""
+        """Change a parameter's poll interval at runtime (expert action).
+
+        Args:
+            name: Parameter name.
+            every: New period in seconds (``None``: stop polling).
+        """
         assert self.machine is not None
         if name not in self.cls.fsm_params:
             raise CommandRejected(f"{self.name} has no parameter {name!r}")
@@ -1154,7 +1222,11 @@ class MachineHost:
     # -- control actions ------------------------------------------------------------------
 
     async def control(self, cmd: CommandMsg) -> Any:
-        """Administrative actions: exclude/include, manual, force_state, set_poll, reconnect."""
+        """Administrative actions: exclude/include, manual, force_state, set_poll, reconnect.
+
+        Args:
+            cmd: A command of kind ``"control"``; its event names the action.
+        """
         assert self.machine is not None
         action, kw = cmd.event, cmd.kwargs
         if action in ("exclude", "include"):
@@ -1210,7 +1282,11 @@ LARGE = 65536
 
 
 def looks_large(value: Any) -> bool:
-    """Cheap guess whether ``value`` is big enough to validate/encode off the event loop."""
+    """Cheap guess whether ``value`` is big enough to validate/encode off the event loop.
+
+    Args:
+        value: Any value.
+    """
     if isinstance(value, bytes | bytearray | str):
         return len(value) > LARGE
     nbytes = getattr(value, "nbytes", None)  # numpy arrays
@@ -1228,7 +1304,12 @@ def looks_large(value: Any) -> bool:
 
 
 def short_repr(value: Any, limit: int = 80) -> str:
-    """``repr`` for logs, abbreviated for large values."""
+    """``repr`` for logs, abbreviated for large values.
+
+    Args:
+        value: Any value.
+        limit: Most characters kept.
+    """
     if isinstance(value, list | tuple) and len(value) > 8:
         inner = value[0]
         shape = f"{len(value)}x{len(inner)}" if isinstance(inner, list | tuple) else str(len(value))
@@ -1256,7 +1337,12 @@ def _state_value(machine: DistributedStateMachine, state_id: str) -> Any:
 def build_meta(
     name: str, machine: DistributedStateMachine | type[DistributedStateMachine]
 ) -> MachineMeta:
-    """Static description of a machine (instance or class)."""
+    """Static description of a machine (instance or class).
+
+    Args:
+        name: Full machine name.
+        machine: The machine, or its class.
+    """
     cls = machine if isinstance(machine, type) else type(machine)
     domain = name.split("::", 1)[0]
     transitions: list[tuple[str, str, str]] = []
@@ -1317,6 +1403,17 @@ class DomainRuntime:
         lease_ttl: float = 10.0,
         shutdown_timeout: float = 10.0,
     ) -> None:
+        """
+        Args:
+            transport: The bus connection.
+            machines: Machines to host: classes (default instance) or :func:`~labfsm.instance`
+                specs.
+            hb_interval: Heartbeat period in seconds; peers declare the domain DEAD after 3 missed.
+            own_transport: Close ``transport`` when the runtime stops.
+            debug: Run an event-loop lag watchdog.
+            lease_ttl: Seconds an ownership lease lives without renewal.
+            shutdown_timeout: Seconds a graceful :meth:`stop` allows the machines to shut down.
+        """
         from .ownership import Ownership
 
         self.transport = transport
@@ -1346,11 +1443,19 @@ class DomainRuntime:
 
     def on_parameter_change(self, callback: ParamCallback) -> None:
         """Register ``callback(ParameterChange)`` called for every published parameter
-        change of every hosted machine (sync or async). Used by exporters."""
+        change of every hosted machine (sync or async). Used by exporters.
+
+        Args:
+            callback: Called with a :class:`ParameterChange`; may be ``async``.
+        """
         self.hooks.params.append(callback)
 
     def on_state_change(self, callback: StateCallback) -> None:
-        """Register ``callback(StateMsg)`` for every state publication of hosted machines."""
+        """Register ``callback(StateMsg)`` for every state publication of hosted machines.
+
+        Args:
+            callback: Called with a :class:`~labfsm.messages.StateMsg`; may be ``async``.
+        """
         self.hooks.states.append(callback)
 
     def _run_hook(self, result: Any) -> None:
@@ -1386,7 +1491,12 @@ class DomainRuntime:
                 host.republish()
 
     def announce_parent(self, child: str, parent: str) -> None:
-        """Record that ``parent`` (hosted here) is ``child``'s parent."""
+        """Record that ``parent`` (hosted here) is ``child``'s parent.
+
+        Args:
+            child: Full name of the child.
+            parent: Full name of the parent.
+        """
         task = asyncio.get_running_loop().create_task(
             self.ownership.set_parent_link(child, parent, False)
         )
@@ -1398,6 +1508,9 @@ class DomainRuntime:
 
         With ``connect=False`` the hosted machines do not track their relationships yet;
         call :meth:`connect_relationships` once every runtime of a local tree is up.
+
+        Args:
+            connect: Start tracking the relationships at once.
         """
         if self.started:
             return
@@ -1433,6 +1546,9 @@ class DomainRuntime:
         machine first stops serving commands, has its running command interrupted and its
         ``fsm_shutdown()`` hook called, within ``shutdown_timeout`` seconds in all.
         ``graceful=False`` stops at once, like a crash (``Tree.kill``).
+
+        Args:
+            graceful: Shut the machines down first (see above).
         """
         if graceful and self.started:
             await asyncio.gather(
@@ -1490,11 +1606,19 @@ class DomainRuntime:
                 log.warning("event loop lag %.0f ms (something blocked the loop)", lag * 1000)
 
     def host(self, name: str) -> MachineHost:
-        """The host of machine ``name``."""
+        """The host of machine ``name``.
+
+        Args:
+            name: Full machine name.
+        """
         return self.hosts[name]
 
     def machine(self, name: str) -> DistributedStateMachine:
-        """The hosted machine object ``name`` (local access, e.g. for tests)."""
+        """The hosted machine object ``name`` (local access, e.g. for tests).
+
+        Args:
+            name: Full machine name.
+        """
         m = self.hosts[name].machine
         assert m is not None
         return m

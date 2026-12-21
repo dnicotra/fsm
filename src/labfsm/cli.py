@@ -113,7 +113,9 @@ def run(
     prometheus: Annotated[
         int | None, typer.Option("--prometheus", help="Serve Prometheus /metrics on this port.")
     ] = None,
-    log_level: Annotated[str, typer.Option("--log-level")] = "INFO",
+    log_level: Annotated[
+        str, typer.Option("--log-level", help="Logging level (DEBUG, INFO, WARNING, ERROR).")
+    ] = "INFO",
 ) -> None:
     """Host the machines of FILE (optionally only some domains) on a bus."""
     _setup_logging("DEBUG" if debug else log_level)
@@ -688,7 +690,12 @@ codecs.register_error("fsm-ascii", _ascii_fallback)
 
 
 def can_encode(text: str, stream: Any = None) -> bool:
-    """Whether ``stream`` (default: stdout) can print ``text`` as it is."""
+    """Whether ``stream`` (default: stdout) can print ``text`` as it is.
+
+    Args:
+        text: The text to print.
+        stream: A text stream (default: ``sys.stdout``).
+    """
     encoding = getattr(stream or sys.stdout, "encoding", None) or "utf-8"
     try:
         text.encode(encoding)

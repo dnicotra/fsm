@@ -43,8 +43,11 @@ class KVEntry:
     """A value read from the KV store."""
 
     key: str
+    """The key."""
     value: bytes
+    """The stored value."""
     revision: int
+    """Revision of this value, for :meth:`Transport.kv_update` and ``kv_delete``."""
 
 
 class Subscription(abc.ABC):
@@ -56,7 +59,12 @@ class Subscription(abc.ABC):
 
 
 def subject_matches(pattern: str, subject: str) -> bool:
-    """Return whether ``subject`` matches the NATS-style ``pattern``."""
+    """Return whether ``subject`` matches the NATS-style ``pattern``.
+
+    Args:
+        pattern: A subject pattern, with ``*`` and ``>`` wildcards.
+        subject: A concrete subject.
+    """
     p_tokens = pattern.split(".")
     s_tokens = subject.split(".")
     for i, tok in enumerate(p_tokens):
@@ -93,23 +101,42 @@ class Transport(abc.ABC):
 
     @abc.abstractmethod
     def add_connection_listener(self, listener: ConnectionListener) -> None:
-        """Register a coroutine called on disconnection (``False``) and reconnection."""
+        """Register a coroutine called on disconnection (``False``) and reconnection.
+
+        Args:
+            listener: See :data:`ConnectionListener`.
+        """
 
     # -- pub/sub ---------------------------------------------------------------------
 
     @abc.abstractmethod
     async def publish(self, subject: str, data: bytes) -> None:
-        """Publish ``data`` on ``subject`` (fire and forget)."""
+        """Publish ``data`` on ``subject`` (fire and forget).
+
+        Args:
+            subject: Subject to publish on.
+            data: The payload.
+        """
 
     @abc.abstractmethod
     async def subscribe(self, pattern: str, handler: Handler) -> Subscription:
-        """Deliver every message matching ``pattern`` to ``handler``, in order."""
+        """Deliver every message matching ``pattern`` to ``handler``, in order.
+
+        Args:
+            pattern: Subject pattern.
+            handler: See :data:`Handler`.
+        """
 
     # -- request/reply -----------------------------------------------------------------
 
     @abc.abstractmethod
     async def request(self, subject: str, data: bytes, timeout: float) -> bytes:
         """Send a request and wait for one reply.
+
+        Args:
+            subject: Subject of the service.
+            data: The request payload.
+            timeout: Seconds to wait for the reply.
 
         Raises:
             NoResponders: nobody serves ``subject``.
@@ -121,36 +148,74 @@ class Transport(abc.ABC):
     async def serve(self, subject: str, handler: RequestHandler) -> Subscription:
         """Answer requests on ``subject``. Requests are handled concurrently, but each
         handler is *started* in arrival order. A reply larger than :attr:`max_payload` is
-        not sent (it is logged); the requester then times out, as on NATS."""
+        not sent (it is logged); the requester then times out, as on NATS.
+
+        Args:
+            subject: Subject to serve (may be a pattern).
+            handler: See :data:`RequestHandler`.
+        """
 
     # -- key/value -------------------------------------------------------------------
 
     @abc.abstractmethod
     async def kv_put(self, key: str, value: bytes, ttl: float | None = None) -> int:
         """Store ``value``; with ``ttl`` the key expires ``ttl`` s after this put.
-        Returns the new revision."""
+        Returns the new revision.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
 
     @abc.abstractmethod
     async def kv_create(self, key: str, value: bytes, ttl: float | None = None) -> int:
-        """Store ``value`` only if ``key`` is absent (or expired). Raises :class:`KeyExists`."""
+        """Store ``value`` only if ``key`` is absent (or expired). Raises :class:`KeyExists`.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
 
     @abc.abstractmethod
     async def kv_update(
         self, key: str, value: bytes, revision: int, ttl: float | None = None
     ) -> int:
         """Store ``value`` only if the current revision is ``revision``.
-        Raises :class:`KeyExists` otherwise."""
+        Raises :class:`KeyExists` otherwise.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            revision: The revision the caller last read.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
 
     @abc.abstractmethod
     async def kv_get(self, key: str) -> KVEntry | None:
-        """Return the live entry for ``key`` or ``None``."""
+        """Return the live entry for ``key`` or ``None``.
+
+        Args:
+            key: KV key (dot-separated tokens).
+        """
 
     @abc.abstractmethod
     async def kv_delete(self, key: str, revision: int | None = None) -> None:
-        """Delete ``key`` (only at ``revision`` if given; otherwise unconditionally)."""
+        """Delete ``key`` (only at ``revision`` if given; otherwise unconditionally).
+
+        Args:
+            key: KV key (dot-separated tokens).
+            revision: Delete only if this is the current revision.
+        """
 
     @abc.abstractmethod
     async def kv_watch(self, pattern: str, handler: KVHandler) -> Subscription:
         """Call ``handler`` for every live key matching ``pattern`` now, then for every
         change (put, delete, expiry). Returns only once the current entries have been
-        delivered to ``handler``."""
+        delivered to ``handler``.
+
+        Args:
+            pattern: Key pattern.
+            handler: See :data:`KVHandler`.
+        """

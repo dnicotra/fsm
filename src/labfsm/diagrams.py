@@ -27,7 +27,12 @@ def graphviz_available() -> bool:
 
 
 def machine_diagram(spec: MachineSpec, fmt: str) -> str:
-    """Diagram of one machine in ``fmt``: ``mermaid``, ``dot`` or ``svg``."""
+    """Diagram of one machine in ``fmt``: ``mermaid``, ``dot`` or ``svg``.
+
+    Args:
+        spec: The machine.
+        fmt: ``"mermaid"``, ``"dot"`` or ``"svg"``.
+    """
     if fmt == "mermaid":
         return format(spec.cls, "mermaid")
     if fmt == "dot":
@@ -58,7 +63,11 @@ def _node_id(name: str) -> str:
 
 
 def tree_mermaid(specs: Sequence[MachineSpec]) -> str:
-    """Mermaid flowchart of the tree: domains as subgraphs, children solid, peers dotted."""
+    """Mermaid flowchart of the tree: domains as subgraphs, children solid, peers dotted.
+
+    Args:
+        specs: Every machine of the tree.
+    """
     names = {s.full_name for s in specs} | {t for _, t, _ in _edges(specs)}
     by_domain: dict[str, list[str]] = {}
     for n in sorted(names):
@@ -76,7 +85,11 @@ def tree_mermaid(specs: Sequence[MachineSpec]) -> str:
 
 
 def tree_dot(specs: Sequence[MachineSpec]) -> str:
-    """Graphviz DOT source of the tree."""
+    """Graphviz DOT source of the tree.
+
+    Args:
+        specs: Every machine of the tree.
+    """
     names = {s.full_name for s in specs} | {t for _, t, _ in _edges(specs)}
     by_domain: dict[str, list[str]] = {}
     for n in sorted(names):
@@ -95,7 +108,11 @@ def tree_dot(specs: Sequence[MachineSpec]) -> str:
 
 
 def tree_svg(specs: Sequence[MachineSpec]) -> str:
-    """SVG of the tree (Graphviz when available, else a simple layered layout)."""
+    """SVG of the tree (Graphviz when available, else a simple layered layout).
+
+    Args:
+        specs: Every machine of the tree.
+    """
     if shutil.which("dot"):
         result = subprocess.run(
             ["dot", "-Tsvg"], input=tree_dot(specs), capture_output=True, text=True, check=True

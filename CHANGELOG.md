@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Every public function, method and constructor of the Python API now has a docstring
+  that documents each of its arguments, so the Python API reference
+  lists them all. `labfsm run --log-level` gained its help text.
+
 ## 1.0.0 — 2026-12-21
 
 The first release. Everything below is in it. The changes listed before the development

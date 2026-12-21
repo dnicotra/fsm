@@ -68,7 +68,12 @@ def _choices(tp: Any) -> list[Any] | None:
 
 
 def param_state(machine: Any, name: str) -> ParamState:
-    """Return (creating if needed) the runtime state of parameter ``name`` on ``machine``."""
+    """Return (creating if needed) the runtime state of parameter ``name`` on ``machine``.
+
+    Args:
+        machine: A machine instance.
+        name: Parameter name.
+    """
     store: dict[str, ParamState] | None = machine.__dict__.get("_fsm_params")
     if store is None:
         store = {}
@@ -97,6 +102,18 @@ class Param(ParamPredicates, Generic[T]):
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
+        """
+        Args:
+            type_: Value type, validated with pydantic (``float``, ``int``, ``bool``,
+                ``str``, an ``Enum``, a ``Literal``, ``list[float]``...).
+            unit: Unit shown next to the value (``"V"``).
+            description: Text shown in UIs.
+            limits: ``(low, high)`` normal range, not enforced: UIs show the value red
+                outside it and :meth:`outside_limits` tests it.
+            every: Polling period in seconds (``None``: not polled).
+            deadband: Smallest change that is published (``None``: any change).
+            default: Value before the first read or write.
+        """
         self.type = type_
         self.unit = unit
         self.description = description
@@ -110,10 +127,22 @@ class Param(ParamPredicates, Generic[T]):
         self._chunk_adapter: TypeAdapter[Any] | None = None
 
     def __set_name__(self, owner: type, name: str) -> None:
+        """Take the attribute name as the parameter name.
+
+        Args:
+            owner: The machine class.
+            name: The attribute name.
+        """
         self.name = name
         self.label = name
 
     def __get__(self, instance: Any, owner: type | None = None) -> Any:
+        """The current value on a machine, or the parameter itself on the class.
+
+        Args:
+            instance: The machine, or ``None`` on class access.
+            owner: The machine class.
+        """
         if instance is None:
             return self
         st = param_state(instance, self.name)
@@ -124,6 +153,15 @@ class Param(ParamPredicates, Generic[T]):
         return st.value
 
     def __set__(self, instance: Any, value: Any) -> None:
+        """Coerce ``value`` and publish it with quality ``"ok"``.
+
+        This is how the machine's own code updates a parameter; remote writes of a
+        Setting go through :meth:`Setting.validate` and ``write_<name>()`` instead.
+
+        Args:
+            instance: The machine.
+            value: The new value.
+        """
         from .machine import publish_param
 
         coerced = self.coerce(value)
@@ -141,6 +179,9 @@ class Param(ParamPredicates, Generic[T]):
 
         Large values of a ``list[...]`` type are validated in chunks, so that validating in
         a worker thread lets the event loop run in between.
+
+        Args:
+            value: The value to convert; ``None`` is returned as is.
         """
         if value is None:
             return None
@@ -163,6 +204,9 @@ class Param(ParamPredicates, Generic[T]):
 
         Only one chunk exists at a time, so neither the event loop (freeing) nor the
         garbage collector (scanning) ever meets a large structure created here.
+
+        Args:
+            value: The value to validate and encode.
         """
         from .messages import CHUNK_ITEMS, array_header, chunk_len, pack_value
 
@@ -220,7 +264,12 @@ class Param(ParamPredicates, Generic[T]):
         return out
 
     def changed(self, old: Any, new: Any) -> bool:
-        """Whether ``new`` differs enough from ``old`` to publish (``deadband``)."""
+        """Whether ``new`` differs enough from ``old`` to publish (``deadband``).
+
+        Args:
+            old: The last published value.
+            new: The candidate value.
+        """
         if old is None or new is None:
             return old is not new
         if isinstance(old, list) and isinstance(new, list) and len(new) > 256:
@@ -252,7 +301,11 @@ class Param(ParamPredicates, Generic[T]):
         )
 
     def is_out_of_limits(self, value: Any) -> bool:
-        """Whether ``value`` is outside ``limits`` (False when no limits)."""
+        """Whether ``value`` is outside ``limits`` (False when no limits).
+
+        Args:
+            value: The value to test.
+        """
         if self.limits is None or value is None:
             return False
         try:
@@ -261,6 +314,7 @@ class Param(ParamPredicates, Generic[T]):
             return False
 
     def __repr__(self) -> str:
+        """``Monitored('voltage')``."""
         return f"{type(self).__name__}({self.name!r})"
 
 
@@ -284,6 +338,18 @@ class Monitored(Param[T]):
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
+        """
+        Args:
+            type_: Value type, validated with pydantic.
+            unit: Unit shown next to the value (``"V"``).
+            description: Text shown in UIs.
+            limits: ``(low, high)`` normal range, not enforced: UIs show the value red
+                outside it and ``outside_limits()`` tests it.
+            every: Polling period of ``read_<name>()`` in seconds (``None``: never
+                polled; the machine assigns the value itself).
+            deadband: Smallest change that is published (``None``: any change).
+            default: Value before the first read.
+        """
         super().__init__(
             type_,
             unit=unit,
@@ -323,6 +389,22 @@ class Setting(Param[T]):
         default: Any = None,
         immediate: bool = False,
     ) -> None:
+        """
+        Args:
+            type_: Value type, validated with pydantic; an ``Enum`` or ``Literal``
+                type also gives the allowed choices.
+            unit: Unit shown next to the value (``"V"``).
+            description: Text shown in UIs.
+            range: ``(low, high)`` accepted by a write; others are rejected.
+            allowed_in: State ids in which writes are accepted (``None``: any state).
+            limits: ``(low, high)`` normal range, not enforced: UIs show the value red
+                outside it and ``outside_limits()`` tests it.
+            every: Period in seconds of reading the value back with ``read_<name>()``
+                (``None``: not read back).
+            deadband: Smallest change that is published (``None``: any change).
+            default: Value before the first write.
+            immediate: Write at once even while a command is running.
+        """
         super().__init__(
             type_,
             unit=unit,
@@ -338,6 +420,10 @@ class Setting(Param[T]):
 
     def validate(self, value: Any, active_states: set[str]) -> Any:
         """Full owner-side validation; returns the coerced value.
+
+        Args:
+            value: The value to write.
+            active_states: Ids of the machine's active states.
 
         Raises:
             SettingRejected: wrong type, out of range, or not allowed in this state.
@@ -357,6 +443,7 @@ class Setting(Param[T]):
         return coerced
 
     def meta(self) -> ParamMeta:
+        """Static description shipped to proxies and UIs, with the write constraints."""
         m = super().meta()
         m.range = self.range
         m.allowed_in = self.allowed_in

@@ -178,6 +178,17 @@ class NatsTransport(Transport):
         connect_timeout: float = 2.0,
         initial_connect_timeout: float | None = None,
     ) -> None:
+        """
+        Args:
+            url: Server URL.
+            bucket: JetStream KV bucket for leases and parent links (created if missing).
+            name: Connection name shown by the server (default ``"labfsm"``).
+            reconnect_wait: Seconds between reconnection attempts.
+            connect_timeout: Seconds allowed for each connection attempt.
+            initial_connect_timeout: Seconds to wait for the first connection before
+                :meth:`connect` raises :class:`~labfsm.errors.BusUnreachable` (``None``: wait
+                forever).
+        """
         self.url = url
         self.bucket = bucket
         self.name = name
@@ -195,6 +206,12 @@ class NatsTransport(Transport):
     # -- lifecycle --------------------------------------------------------------------
 
     async def connect(self) -> None:
+        """Connect to the server. Idempotent.
+
+        Raises:
+            BusUnreachable: no connection within ``initial_connect_timeout``.
+            TransportClosed: the transport was closed, or the connection failed outright.
+        """
         if self._nc is not None:
             return
         if self._closed:
@@ -224,6 +241,7 @@ class NatsTransport(Transport):
         self._nc = nc
 
     async def close(self) -> None:
+        """Stop every KV watch and close the connection. Idempotent."""
         if self._closed:
             return
         self._closed = True
@@ -237,9 +255,15 @@ class NatsTransport(Transport):
 
     @property
     def connected(self) -> bool:
+        """Whether the connection to the server is up (not reconnecting, not closed)."""
         return self._nc is not None and self._nc.is_connected and not self._closed
 
     def add_connection_listener(self, listener: ConnectionListener) -> None:
+        """Register a coroutine called on disconnection (``False``) and reconnection.
+
+        Args:
+            listener: Called with ``True`` or ``False``.
+        """
         self._listeners.append(listener)
 
     @property
@@ -274,6 +298,11 @@ class NatsTransport(Transport):
 
     @property
     def nc(self) -> Client:
+        """The underlying nats-py client.
+
+        Raises:
+            TransportClosed: not connected yet, or closed.
+        """
         if self._nc is None or self._closed:
             raise TransportClosed("not connected")
         return self._nc
@@ -281,6 +310,16 @@ class NatsTransport(Transport):
     # -- pub/sub ----------------------------------------------------------------------
 
     async def publish(self, subject: str, data: bytes) -> None:
+        """Publish ``data`` on ``subject`` (fire and forget).
+
+        Args:
+            subject: Subject to publish on.
+            data: The payload.
+
+        Raises:
+            PayloadTooLarge: ``data`` is larger than :attr:`max_payload`.
+            TransportClosed: the connection is closed.
+        """
         self._check_size(data)
         try:
             await self.nc.publish(subject, data)
@@ -290,6 +329,15 @@ class NatsTransport(Transport):
             raise TransportError(str(err)) from err
 
     async def subscribe(self, pattern: str, handler: Handler) -> Subscription:
+        """Deliver every message matching ``pattern`` to ``handler``, in order.
+
+        Exceptions raised by ``handler`` are logged, not propagated.
+
+        Args:
+            pattern: Subject pattern.
+            handler: Called with ``(subject, payload)``.
+        """
+
         async def cb(msg: Msg) -> None:
             try:
                 await handler(msg.subject, msg.data)
@@ -305,6 +353,18 @@ class NatsTransport(Transport):
     # -- request/reply ----------------------------------------------------------------
 
     async def request(self, subject: str, data: bytes, timeout: float) -> bytes:
+        """Send a request and wait for one reply.
+
+        Args:
+            subject: Subject of the service.
+            data: The request payload.
+            timeout: Seconds to wait for the reply.
+
+        Raises:
+            NoResponders: nobody serves ``subject``.
+            TransportTimeout: no reply within ``timeout`` seconds.
+            TransportClosed: the transport is not connected or is reconnecting.
+        """
         self._check_size(data, "request")
         try:
             msg = await self.nc.request(subject, data, timeout=timeout)
@@ -319,6 +379,16 @@ class NatsTransport(Transport):
         return bytes(msg.data)
 
     async def serve(self, subject: str, handler: RequestHandler) -> Subscription:
+        """Answer requests on ``subject`` (in the ``fsm`` queue group).
+
+        Each request runs in its own task, started in arrival order. A handler that raises
+        or a reply larger than :attr:`max_payload` is logged and no reply is sent.
+
+        Args:
+            subject: Subject to serve (may be a pattern).
+            handler: Called with ``(subject, payload)``; returns the reply.
+        """
+
         async def respond(msg: Msg) -> None:
             try:
                 reply = await handler(msg.subject, msg.data)
@@ -375,6 +445,14 @@ class NatsTransport(Transport):
         return value, exp, entry.revision
 
     async def kv_put(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        """Store ``value``; with ``ttl`` the key expires ``ttl`` s after this put.
+        Returns the new revision.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
         self._check_size(value, "KV value")
         kv = await self._kv()
         try:
@@ -384,6 +462,13 @@ class NatsTransport(Transport):
         return rev
 
     async def kv_create(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        """Store ``value`` only if ``key`` is absent (or expired). Raises :class:`KeyExists`.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
         self._check_size(value, "KV value")
         kv = await self._kv()
         try:
@@ -409,6 +494,15 @@ class NatsTransport(Transport):
         ttl: float | None = None,
         _allow_expired: bool = False,
     ) -> int:
+        """Store ``value`` only if the current revision is ``revision``.
+        Raises :class:`KeyExists` otherwise.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            revision: The revision the caller last read.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
         self._check_size(value, "KV value")
         kv = await self._kv()
         if not _allow_expired:
@@ -422,12 +516,25 @@ class NatsTransport(Transport):
         return rev
 
     async def kv_get(self, key: str) -> KVEntry | None:
+        """Return the live entry for ``key`` or ``None``.
+
+        Args:
+            key: KV key (dot-separated tokens).
+        """
         current = await self._raw_get(key)
         if current is None or _expired(current[1]):
             return None
         return KVEntry(key, current[0], current[2])
 
     async def kv_delete(self, key: str, revision: int | None = None) -> None:
+        """Delete ``key``; with ``revision``, only at that revision (else :class:`KeyExists`).
+
+        A missing key is not an error.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            revision: Delete only if this is the current revision.
+        """
         kv = await self._kv()
         if revision is not None:
             current = await self._raw_get(key)
@@ -446,6 +553,14 @@ class NatsTransport(Transport):
             raise TransportError(str(err)) from err
 
     async def kv_watch(self, pattern: str, handler: KVHandler) -> Subscription:
+        """Call ``handler`` for every live key matching ``pattern`` now, then for every
+        change (put, delete, expiry). Waits up to 5 s for the current entries, then
+        returns anyway (with a warning).
+
+        Args:
+            pattern: Key pattern.
+            handler: Called with ``(key, value)``; ``value`` is ``None`` for a deletion or expiry.
+        """
         watch = _NatsWatch(self, pattern, handler)
         await watch.start()
         self._watches.add(watch)

@@ -118,6 +118,17 @@ class UIBridge:
         reload_interval: float = 0.3,
         read_only: bool = False,
     ) -> None:
+        """
+        Args:
+            directory: Tracks the machines shown.
+            ownership: Ownership table, for take/release from the UI.
+            runtime: The runtime of this process, if any (its machines are listed as hosted here).
+            panels_dir: Directory of HTML panels, reloaded when its files change.
+            user: Name every overview browser starts as (default: ``ui@<browser address>``).
+            title: Page title.
+            reload_interval: Seconds between two scans of ``panels_dir``.
+            read_only: The overview refuses commands, setting writes and ownership changes.
+        """
         self.directory = directory
         self.ownership = ownership
         self.runtime = runtime
@@ -181,7 +192,11 @@ class UIBridge:
                 self._broadcast({"t": "reload", "panels": sorted(changed)})
 
     def panel_for(self, machine: str) -> str | None:
-        """Stem of an HTML panel declaring ``<sm-panel for="machine">``, if any."""
+        """Stem of an HTML panel declaring ``<sm-panel for="machine">``, if any.
+
+        Args:
+            machine: Full machine name.
+        """
         for stem, source in sorted(self.panels.items()):
             m = _PANEL_FOR.search(source)
             if m and m.group(1) == machine:
@@ -199,7 +214,12 @@ class UIBridge:
         return list(self.runtime.hosts) if self.runtime is not None else []
 
     def machine_msg(self, remote: RemoteMachine, with_meta: bool = True) -> dict[str, Any]:
-        """Full description of a machine for the browser."""
+        """Full description of a machine for the browser.
+
+        Args:
+            remote: The tracked view of the machine.
+            with_meta: Include its static metadata (states, events, parameters, panel).
+        """
         return {
             "t": "machine",
             "name": remote.name,
@@ -251,7 +271,12 @@ class UIBridge:
     # -- WebSocket ----------------------------------------------------------------------
 
     async def handle(self, ws: WebSocket, local: bool) -> None:
-        """Serve one browser connection."""
+        """Serve one browser connection.
+
+        Args:
+            ws: The browser's WebSocket, not yet accepted.
+            local: Whether it is a local-view connection (acts as ``local@<host>``).
+        """
         await ws.accept()
         conn = Connection(ws, local, self.local_user if local else self.default_user(ws))
         self.connections.add(conn)
@@ -319,7 +344,11 @@ class UIBridge:
     def default_user(self, ws: WebSocket) -> str:
         """The name an overview browser starts as: ``ui@<its address>``, so that one
         browser's ownership keeps the others out (unless they type the owner's name: this
-        is a guard against accidents, not an authentication)."""
+        is a guard against accidents, not an authentication).
+
+        Args:
+            ws: The browser's WebSocket.
+        """
         if self.fixed_user:
             return self.fixed_user
         client = ws.client.host if ws.client is not None else "unknown"
@@ -392,8 +421,12 @@ def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] 
 
     Both refuse cross-site requests (:class:`~labfsm.ui.security.OriginGuard`). The local app
     also answers only to loopback host names and requires its CSRF token on posts.
-    ``allowed_origins`` are extra origins the overview accepts, such as a reverse proxy's
-    public ``https://lab.example.org``.
+
+    Args:
+        bridge: The bridge both apps share.
+        local: Build the local expert app instead of the overview.
+        allowed_origins: Extra origins the overview accepts, such as a reverse proxy's
+            public ``https://lab.example.org``.
     """
     app = FastAPI(title=bridge.title, docs_url=None, redoc_url=None, openapi_url=None)
     token = new_token() if local else None
@@ -647,9 +680,13 @@ class UIServers:
     """The running UI servers."""
 
     bridge: UIBridge
+    """The bridge both apps share."""
     overview: uvicorn.Server
+    """The overview server."""
     local: uvicorn.Server
+    """The local expert view server (loopback only)."""
     tasks: list[asyncio.Task[None]]
+    """The tasks running the servers."""
 
     @property
     def overview_address(self) -> tuple[str, int]:
@@ -690,10 +727,17 @@ async def serve_ui(
     """Start the overview (on ``host:port``) and local (on ``127.0.0.1:local_port``) UIs
     for a running runtime.
 
-    ``allowed_origins``: origins, besides the overview's own address, whose pages may use
-    the overview (a reverse proxy's public origin, e.g. ``https://lab.example.org``).
-    ``read_only``: the overview shows everything but refuses commands, setting writes and
-    ownership changes (the local view is not affected).
+    Args:
+        runtime: The started runtime whose bus the UIs show.
+        host: Overview bind address.
+        port: Overview port (``0`` picks a free one; see :attr:`UIServers.overview_address`).
+        local_port: Local expert view port, always bound to ``127.0.0.1``.
+        panels: Directory of HTML panels.
+        title: Page title (default: ``labfsm — `` and the runtime's domains).
+        allowed_origins: Origins, besides the overview's own address, whose pages may use
+            the overview (a reverse proxy's public origin, e.g. ``https://lab.example.org``).
+        read_only: The overview shows everything but refuses commands, setting writes and
+            ownership changes (the local view is not affected).
     """
     bridge = UIBridge(
         runtime.directory,

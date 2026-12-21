@@ -39,7 +39,11 @@ def _layers(meta: MachineMeta) -> dict[str, int]:
 
 
 def render_svg(meta: MachineMeta) -> str:
-    """SVG source of ``meta``'s state diagram."""
+    """SVG source of ``meta``'s state diagram.
+
+    Args:
+        meta: The machine's metadata.
+    """
     depth = _layers(meta)
     columns: dict[int, list[str]] = {}
     for s in meta.states:
