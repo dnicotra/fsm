@@ -1,16 +1,20 @@
-"""CLI smoke tests: every command, as a subprocess, against the lab on a real nats-server."""
+"""CLI smoke tests: every command, as a subprocess, against the lab on a real nats-server;
+and the CLI's errors when there is no server or nothing to host."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
+import time
 
 import pytest
+from typer.testing import CliRunner
 
-from .conftest import LAB_MACHINES, ROOT, NatsLab, NatsServer
+from labfsm import cli as cli_module
 
-pytestmark = pytest.mark.nats
+from .conftest import LAB_MACHINES, ROOT, NatsLab, NatsServer, _free_port
 
 
 def cli(
@@ -25,6 +29,7 @@ def cli(
     return proc
 
 
+@pytest.mark.nats
 async def test_cli_commands(fresh_nats_server: NatsServer) -> None:
     server = fresh_nats_server
     lab = NatsLab(server, hb=0.25)
@@ -100,3 +105,71 @@ async def test_cli_commands(fresh_nats_server: NatsServer) -> None:
         assert "MachineDead" in err
     finally:
         await lab.close()
+
+
+# -- errors without a server / with nothing to host ------------------------------------------
+
+
+def test_client_command_gives_up_without_a_server() -> None:
+    """With nobody listening, a client command fails within its connect timeout (it used to
+    retry forever, printing nothing)."""
+    url = f"nats://127.0.0.1:{_free_port()}"
+    cmd = [sys.executable, "-m", "labfsm.cli", "tree", "--bus", url]
+    start = time.monotonic()
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+    elapsed = time.monotonic() - start
+    assert proc.returncode == 1, (proc.stdout, proc.stderr)
+    assert proc.stderr.strip() == f"error: cannot reach the NATS server at {url}"
+    assert proc.stdout == ""
+    assert elapsed < cli_module.CONNECT_TIMEOUT + 10
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["tree"],
+        ["get", "PSU::PowerSupply"],
+        ["send", "LAB::Measurement", "configure"],
+        ["set", "PSU::PowerSupply.v_set", "12"],
+        ["watch", "*"],
+        ["take", "LAB::Measurement"],
+    ],
+    ids=lambda args: args[0],
+)
+def test_every_client_command_gives_up_without_a_server(
+    args: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_module, "CONNECT_TIMEOUT", 0.3)
+    url = f"nats://127.0.0.1:{_free_port()}"
+    result = CliRunner().invoke(cli_module.app, [*args, "--bus", url])
+    assert result.exit_code == 1, result.output
+    assert result.stderr.strip() == f"error: cannot reach the NATS server at {url}"
+
+
+def test_run_unknown_domain_is_a_usage_error() -> None:
+    file = ROOT / "examples" / "hello" / "heater.py"
+    result = CliRunner().invoke(cli_module.app, ["run", str(file), "-d", "NOPE"])
+    assert result.exit_code == 2, result.output
+    assert "no machine in domain(s) ['NOPE']" in result.stderr
+    assert "Traceback" not in result.output
+    assert not isinstance(result.exception, ValueError)
+
+
+async def test_only_clients_give_up_the_first_connection() -> None:
+    """``initial_connect_timeout`` (what the CLI's client commands use) bounds the first
+    connection; without it (runtimes, ``labfsm run``) the transport keeps trying."""
+    pytest.importorskip("nats")
+    from labfsm.errors import BusUnreachable
+    from labfsm.transport.nats import NatsTransport
+
+    url = f"nats://127.0.0.1:{_free_port()}"
+    client = NatsTransport(url, initial_connect_timeout=0.3)
+    with pytest.raises(BusUnreachable, match="cannot reach the NATS server at"):
+        await client.connect()
+    assert not client.connected
+    await client.close()
+
+    runtime = NatsTransport(url)
+    with pytest.raises(TimeoutError):  # still retrying when we stop waiting
+        await asyncio.wait_for(runtime.connect(), 1.0)
+    await runtime.close()

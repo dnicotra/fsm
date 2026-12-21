@@ -110,11 +110,19 @@ class Tree:
         user: str | None = None,
         hb_interval: float = 1.0,
         lease_ttl: float = 10.0,
+        initial_connect_timeout: float | None = None,
     ) -> Tree:
-        """Join a distributed tree (``nats://host:4222``) as a client."""
+        """Join a distributed tree (``nats://host:4222``) as a client.
+
+        By default :meth:`start` waits until the server answers. With
+        ``initial_connect_timeout`` it raises :class:`~labfsm.errors.BusUnreachable` when
+        the first connection is not made within that many seconds. Either way, a tree that
+        did connect reconnects by itself after a server outage.
+        """
         from .transport import make_transport
 
-        return cls(make_transport(url), user=user, hb_interval=hb_interval, lease_ttl=lease_ttl)
+        transport = make_transport(url, initial_connect_timeout=initial_connect_timeout)
+        return cls(transport, user=user, hb_interval=hb_interval, lease_ttl=lease_ttl)
 
     def _make_runtime(self, specs: Iterable[MachineSpec]) -> DomainRuntime:
         assert self.bus is not None
