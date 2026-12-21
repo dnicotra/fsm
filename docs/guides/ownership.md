@@ -68,11 +68,14 @@ Peers are not affected: a `Peer` is someone else's machine.
 ## Excluding a child
 
 ```console
-$ labfsm exclude LAB::Measurement HV::ch01
-$ labfsm include LAB::Measurement HV::ch01
+$ labfsm exclude LAB::Measurement HV::ch01 --as alice
+HV::ch01 excluded from LAB::Measurement
+$ labfsm include LAB::Measurement HV::ch01 --as alice
 ```
 
-or `await tree.exclude(parent, child)` / `tree.include(...)`. An excluded child:
+or `await tree.exclude(parent, child)` / `tree.include(...)`. Excluding is a command to the
+parent, so it obeys ownership: while alice owns `LAB::Measurement`, only she can exclude
+its children (anyone else gets `NotOwner`). An excluded child:
 
 - is **ignored by its parent's rules and aggregates**: `chans.all("on")` is computed over
   the other channels, and `psu.is_("fault")` is false for an excluded `psu`;
@@ -87,11 +90,12 @@ debug the channel separately. Exclusions are reset when the parent's process res
 ## Manual mode
 
 ```console
-$ labfsm manual HV::ch00 on
-$ labfsm manual HV::ch00 off
+$ labfsm manual HV::ch00 on --as alice
+$ labfsm manual HV::ch00 off --as alice
 ```
 
-A machine in manual mode **ignores its parent's commands** — they are answered "ignored",
+or `await tree.set_manual("HV::ch00", True)`. Like excluding, it obeys ownership: the owner
+of the machine (here alice, through the measurement) switches it. A machine in manual mode **ignores its parent's commands** — they are answered "ignored",
 not refused, so the parent's sequence carries on — but still publishes its state, so the
 parent's rules see it. Commands from users (subject to ownership) still work. Use it when an
 expert drives a device by hand without taking it out of the tree.

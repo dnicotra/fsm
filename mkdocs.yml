@@ -9,6 +9,9 @@ edit_uri: edit/main/docs/
 docs_dir: docs
 copyright: labfsm — built on python-statemachine
 
+validation:              # with --strict (as in docs.yml), broken anchors fail the build
+  anchors: warn
+
 theme:
   name: material
   icon:

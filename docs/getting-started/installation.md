@@ -9,6 +9,13 @@ $ python -m venv .venv && . .venv/bin/activate
 $ pip install -e ".[nats,ui]"
 ```
 
+The clone gives you the examples, which the tutorial uses. To add labfsm to a project of
+your own without cloning it, install it straight from GitHub:
+
+```console
+$ pip install "labfsm[nats,ui] @ git+https://github.com/dnicotra/labfsm"
+```
+
 The core has few dependencies (python-statemachine, pydantic, msgpack, typer, PyYAML). The
 rest is optional:
 

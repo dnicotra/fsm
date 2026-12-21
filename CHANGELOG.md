@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+labfsm has not been released yet: everything below is in the first release. The changes
+listed before the development history were made after the core was complete; the notes
+under [Upgrading from a development checkout](#upgrading-from-a-development-checkout) are
+for code written against an earlier commit.
+
+### Renamed to `labfsm`
+
 - **Renamed to `labfsm`** (decision D15), because `fsm` is taken on PyPI: install
   `labfsm`, `import labfsm`, run `labfsm run ...`. The environment variables are now
   `LABFSM_BUS` and `LABFSM_USER`, and the loggers `labfsm.*`. Bus subjects, the `fsm_*`
@@ -9,59 +16,11 @@
   The repository is now `dnicotra/labfsm` and the documentation
   <https://dnicotra.github.io/labfsm/>.
 
-- Fixed: on Python 3.11, stopping a machine while a command ran could hang forever
-  (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
-  scheduler's polling loop ignored); CI's 3.11 job hung since the scheduler was added. The
-  library now uses `asyncio.timeout` throughout, and a test keeps `wait_for` out. CI test
-  jobs time out after 15 minutes.
-- Fixed: a rule-fired transition's new state could be published before its entry callbacks
-  had run (observers saw `tripped` before `on_enter_tripped()` had dropped the output);
-  rule cascades now publish each transition once it is complete.
+### Added
 
-- **Immediate settings** (decision D22): `Setting(..., immediate=True)` is written at once
-  even while a command runs (a ramp rate, a setpoint during a cool-down), still validated
-  against the current state and written through the worker thread; other settings keep
-  waiting for the running command.
-
-- **Windows:** CI runs the in-process tests on Windows (Python 3.13). Fixed: on Windows, CLI
-  output that is piped or redirected (`labfsm tree > tree.txt`) uses the ANSI code page and
-  crashed with `UnicodeEncodeError` on the tree's box-drawing lines and on units such as
-  `Ω`; such output now uses ASCII lines and spells those units out (`10 Ohm`).
-
-- Tests: the chaos test (marked `slow`) runs only with `--slow` or when its file is named,
-  so a local run takes ~30 s instead of ~42 s. CI runs the in-process tests on Python 3.11
-  and 3.12 (~20 s) and everything, with `--slow`, on 3.13; only that job installs
-  nats-server and the browser.
-
-- **`param.unreliable()`** (decision D21): a predicate that is true when a reading cannot
-  be trusted (its reader failed, its machine is DEAD), so that protective rules fail safe:
-  `trip = on.to(fault).when(current.above(2.0) | current.unreliable())`. A comparison alone
-  is unknown on such a reading and does not fire. The HV ramp example's trip uses it; the
-  rules guide documents labfsm's role as the operating layer, with hazards protected in
-  hardware.
-
-- **Lifecycle hooks** (decision D19): `fsm_resume()` lets a machine start, after a crash or
-  a restart, in the state its hardware is in (without re-running entry callbacks);
-  `fsm_shutdown()` leaves the hardware safe on a normal stop (Ctrl+C, `SIGTERM`,
-  `Tree.close()`), after the running command was interrupted. The default is unchanged:
-  the initial state. `DomainRuntime.stop(graceful=...)`, `shutdown_timeout=`. The serial
-  instrument example shows both.
-- **Guards against accidents** (decision D20): each browser is now its own user
-  (`ui@<address>`; it used to be one shared `ui@<server>`, so ownership taken in one browser
-  did not keep the others out), and `labfsm run --ui-read-only` serves an overview that
-  refuses commands. Deployment docs: the security model (isolate the network for real
-  protection) and NATS URLs with TLS and credentials.
-
-- **Security:** web pages from other sites, open in a browser on a lab PC, could drive the
-  machines: a cross-site form post to the local expert view could force a state, and any
-  site could open the UI's WebSocket and send commands (cross-site request forgery,
-  WebSocket hijacking, DNS rebinding). Both UI apps now refuse cross-site WebSocket
-  handshakes and posts; the local view also requires a per-process CSRF token and answers
-  only to loopback names (decision D18). New `labfsm run --ui-origin` for reverse proxies.
-
-- **Commands are interruptible** (decision D17). A long command no longer freezes its
-  machine: state publication stays current, rules are evaluated while its callbacks run,
-  and an automatic transition that becomes enabled interrupts it (opt out with
+- **Interruptible commands** (decision D17). A long command no longer freezes its machine:
+  state publication stays current, rules are evaluated while its callbacks run, and an
+  automatic transition that becomes enabled interrupts it (opt out with
   `.when(p, interrupt=False)`). Events marked `.interrupts()` (e.g. `stop`) interrupt the
   running command instead of waiting in line; `handle.abort()` / `labfsm abort` / the UI's
   abort button interrupt it and drop the waiting commands. Interrupted senders get the
@@ -70,40 +29,115 @@
   lets the machine's readings through while it waits) and `self.fsm_interrupted`. New
   guide: *Long commands and interruption*; new example: `examples/ramp` (HV ramp). The
   crate's `power_off` and the interlock's `ramp_down` are now interrupting events.
-- A machine's worker thread is now labfsm's own `WorkerThread` instead of a one-thread
-  `ThreadPoolExecutor` (a daemon thread: a hung driver call no longer keeps the process
-  alive). `MachineHost.executor` is gone.
-- Behaviour change: the published state is current while a command's callbacks run (it
-  used to show the state before the command until the callbacks were done).
-- Fixed: `a.to(x).when(p) | b.to(x).when(q)` silently registered no rule at all; each part
-  now keeps its own rule.
-- Fixed: callbacks attached with a decorator (`@go.on`) failed in hosted machines with
-  "missing 1 required positional argument: 'self'". They run again, as decision D7 says:
-  not offloaded to the worker thread (sync ones run on the event loop).
-
-- Documentation site (mkdocs-material, published to GitHub Pages by `docs.yml`): a
-  four-step tutorial, concepts, ten guides, an examples gallery, reference pages (CLI,
-  configuration, generated Python API, wire protocol), UI screenshots and diagrams.
-- Five new runnable examples, tested in CI (`tests/test_examples.py`,
-  `examples/hello/test_heater.py`): heater, vacuum interlock, HV crate, serial instrument,
-  DAQ integration.
-- Fixed: the `name=` class keyword never worked (it clashed with the metaclass's own
-  parameter). Predicate guards now have readable names in diagrams. `labfsm get` lists
-  automatic events separately. Command log lines say what was asked.
-
-- Renamed the project from `statemachine-dist` to `labfsm` (package, import name, command,
-  environment variables, internal prefixes).
-- Large parameter values (decision D16): transports expose `max_payload` and raise
+- **Immediate settings** (decision D22): `Setting(..., immediate=True)` is written at once
+  even while a command runs (a ramp rate, a setpoint during a cool-down), still validated
+  against the current state and written through the worker thread; other settings keep
+  waiting for the running command.
+- **`param.unreliable()`** (decision D21): a predicate that is true when a reading cannot
+  be trusted (its reader failed, its machine is DEAD), so that protective rules fail safe:
+  `trip = on.to(fault).when(current.above(2.0) | current.unreliable())`. A comparison alone
+  is unknown on such a reading and does not fire. The HV ramp example's trip uses it; the
+  rules guide documents labfsm's role as the operating layer, with hazards protected in
+  hardware.
+- **Lifecycle hooks** (decision D19): `fsm_resume()` lets a machine start, after a crash or
+  a restart, in the state its hardware is in (without re-running entry callbacks);
+  `fsm_shutdown()` leaves the hardware safe on a normal stop (Ctrl+C, `SIGTERM`,
+  `Tree.close()`), after the running command was interrupted. The default is unchanged:
+  the initial state. `DomainRuntime.stop(graceful=...)`, `shutdown_timeout=`. The serial
+  instrument example shows both.
+- **Guards against accidents** (decision D20): `labfsm run --ui-read-only` serves an
+  overview that refuses commands, and each browser is its own user (see *Changed*).
+  Deployment docs: the security model (isolate the network for real protection) and NATS
+  URLs with TLS and credentials.
+- **Large parameter values** (decision D16): transports expose `max_payload` and raise
   `PayloadTooLarge` (the in-memory bus now enforces NATS's 1 MiB default); a value too large
   becomes quality `error` instead of being silently dropped; snapshots are fitted under the
   limit and omitted values fetched separately, fixing machines with large parameters
   showing DEAD forever over NATS; large values are validated, encoded and compared in the
   worker thread in chunks and kept encoded; setting a parameter from a sync callback (worker
   thread) is now thread-safe; the UI and CLI abbreviate large values.
+- **Documentation site** (mkdocs-material, published to GitHub Pages by `docs.yml`): a
+  four-step tutorial, concepts, eleven guides, an examples gallery, reference pages (CLI,
+  configuration, generated Python API, wire protocol), UI screenshots and diagrams.
+- **Examples**: six new runnable examples, tested in CI (`tests/test_examples.py`,
+  `examples/hello/test_heater.py`, `examples/ramp/test_hv_ramp.py`): heater, vacuum
+  interlock, HV ramp, HV crate, serial instrument, DAQ integration.
+- **Windows**: CI runs the in-process tests on Windows (Python 3.13).
 
-### Phase 0 — groundwork
-- Project replaced: the repository now hosts this project, then called `fsm` (the earlier `fsm-server`
-  code remains in git history).
+### Changed
+
+- Rules interrupt commands (see *Added*), and the published state is current while a
+  command's callbacks run (it used to show the state before the command until the
+  callbacks were done).
+- Each browser is now its own user (`ui@<address>`; it used to be one shared
+  `ui@<server>`, so ownership taken in one browser did not keep the others out).
+- A machine's worker thread is now labfsm's own `WorkerThread` instead of a one-thread
+  `ThreadPoolExecutor` (a daemon thread: a hung driver call no longer keeps the process
+  alive). `MachineHost.executor` is gone.
+- Predicate guards have readable names in diagrams. `labfsm get` lists automatic events
+  separately. Command log lines say what was asked.
+- Tests: the chaos test (marked `slow`) runs only with `--slow` or when its file is named,
+  so a local run takes ~30 s instead of ~42 s. CI runs the in-process tests on Python 3.11
+  and 3.12 (~20 s) and everything, with `--slow`, on 3.13; only that job installs
+  nats-server and the browser. CI test jobs time out after 15 minutes.
+
+### Fixed
+
+- On Python 3.11, stopping a machine while a command ran could hang forever
+  (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
+  scheduler's polling loop ignored); CI's 3.11 job hung since the scheduler was added. The
+  library now uses `asyncio.timeout` throughout, and a test keeps `wait_for` out.
+- A rule-fired transition's new state could be published before its entry callbacks had
+  run (observers saw `tripped` before `on_enter_tripped()` had dropped the output); rule
+  cascades now publish each transition once it is complete.
+- On Windows, CLI output that is piped or redirected (`labfsm tree > tree.txt`) uses the
+  ANSI code page and crashed with `UnicodeEncodeError` on the tree's box-drawing lines and
+  on units such as `Ω`; such output now uses ASCII lines and spells those units out
+  (`10 Ohm`).
+- `a.to(x).when(p) | b.to(x).when(q)` silently registered no rule at all; each part now
+  keeps its own rule.
+- Callbacks attached with a decorator (`@go.on`) failed in hosted machines with "missing 1
+  required positional argument: 'self'". They run again, as decision D7 says: not
+  offloaded to the worker thread (sync ones run on the event loop).
+- The `name=` class keyword never worked (it clashed with the metaclass's own parameter).
+
+### Security
+
+- Web pages from other sites, open in a browser on a lab PC, could drive the machines: a
+  cross-site form post to the local expert view could force a state, and any site could
+  open the UI's WebSocket and send commands (cross-site request forgery, WebSocket
+  hijacking, DNS rebinding). Both UI apps now refuse cross-site WebSocket handshakes and
+  posts; the local view also requires a per-process CSRF token and answers only to
+  loopback names (decision D18). New `labfsm run --ui-origin` for reverse proxies.
+
+### Upgrading from a development checkout
+
+Machines written against an earlier commit keep working, with these differences:
+
+- **Rules now interrupt commands.** A rule enabled while a command's callback runs no
+  longer waits for the callback to finish. If a rule completes the command's work and the
+  callback still has something to do after it is enabled, add `interrupt=False` to it.
+- **Rules joined with `|` now all fire.** `a.to(x).when(p) | b.to(x).when(q)` used to
+  register no rule at all, silently. Check your definitions: rules that never fired before
+  will fire now.
+- **The published state is current during a command.** Before, a machine was shown in its
+  old state until a command's callbacks had all run.
+- **Renamed package.** `import fsm` becomes `import labfsm`, the `fsm` command `labfsm`,
+  `FSM_BUS`/`FSM_USER` become `LABFSM_BUS`/`LABFSM_USER`. Nothing changes on the bus.
+- **Mixed versions on one bus.** A runtime from before interruptible commands answers
+  `abort` with "unknown control action"; messages are otherwise compatible both ways. Still,
+  upgrade every PC together.
+
+### Development history
+
+How the project was built, before the changes above.
+
+- Renamed the project from `statemachine-dist` to `fsm` (package, import name, command,
+  environment variables, internal prefixes); later to `labfsm` (above).
+
+#### Phase 0 — groundwork
+- Project replaced: the repository now hosts this project, then called `statemachine-dist`
+  (the earlier `fsm-server` code remains in git history).
 - Notes on python-statemachine 3.x (`docs/notes/statemachine-api.md`) and design decisions
   (`docs/notes/decisions.md`).
 - Transport protocol, in-memory transport and a transport conformance suite.
@@ -111,7 +145,7 @@
   ported from the library's examples).
 - CI: ruff, mypy `--strict`, pytest.
 
-### Phase 1 — core in-process
+#### Phase 1 — core in-process
 - `DistributedStateMachine` with `domain=`/`name=` class keywords, `instance(...)` specs.
 - `Child`, `Children` (brace expansion), `Peer` relationships and their proxies.
 - Predicates (`is_`, `is_dead`, `any/all/none/count`, parameter comparisons) composable
@@ -125,7 +159,7 @@
 - `Tree.local`, `testing.py` fixtures (`tree`, `tree_factory`, `FakeInstrument`,
   `kill`/`revive`/`disconnect`/`settle`), example lab, hypothesis property test.
 
-### Phase 2 — NATS transport
+#### Phase 2 — NATS transport
 - `NatsTransport`: core NATS pub/sub and request/reply, JetStream KV with emulated per-key
   TTL; passes the transport conformance suite.
 - `labfsm run FILE --domain D --bus URL` and `deploy.yaml` loading.
@@ -133,7 +167,7 @@
   transport now mirrors NATS's "a plain subscriber swallows requests" semantics.
 - The example-lab integration tests run in-process and split across three OS processes.
 
-### Phase 3 — robustness
+#### Phase 3 — robustness
 - Predicates use three-valued (Kleene) logic: stale information (UNKNOWN machines, stale or
   failing parameters) makes a predicate *unknown*, and rules fire only on a definite True;
   `predicate(..., uses=[...])` for own-parameter lambdas. Property-tested for soundness.
@@ -144,7 +178,7 @@
   rule fires on stale state (with a deterministic phase and a positive control).
 - Example coordinator made idempotent across restarts.
 
-### Phase 4 — ownership and CLI
+#### Phase 4 — ownership and CLI
 - Ownership leases in the `fsm_owners` KV bucket (renewed by the holder, expiring after
   a crash), propagation down `Child` links, `NotOwner` for commands and Setting writes,
   forced takes (logged), include/exclude (excluded children leave the parent's ownership
@@ -154,7 +188,7 @@
 - CLI: `tree`, `send`, `get`, `set`, `watch`, `take`, `release`, `include`, `exclude`,
   `manual`, with smoke tests against the multi-process NATS lab.
 
-### Phase 5 — web UI
+#### Phase 5 — web UI
 - `run --ui`: FastAPI overview app (all interfaces) and a local expert app on a separate
   listener bound to 127.0.0.1; the browser talks JSON over a WebSocket to a bridge that
   subscribes only to what the open page shows. htmx and all assets ship in the package.
@@ -168,7 +202,7 @@
   errors; force state, force-take, poll interval, driver reconnect (all logged).
 - Tests over HTTP/WebSocket and in a real browser (Playwright).
 
-### Phase 6 — polish
+#### Phase 6 — polish
 - `labfsm diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
   python-statemachine (Graphviz when installed, else the built-in SVG renderer or Mermaid)
   and the domain tree.

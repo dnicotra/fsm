@@ -1,9 +1,14 @@
 # Design decisions
 
-Decisions taken where the spec was ambiguous or where python-statemachine's behaviour
-differs from the spec's assumptions. The rule applied throughout: keep user code identical
-between local and distributed runs; when the library contradicts the spec, the library
-wins.
+labfsm was built from a design specification (working title `statemachine-dist`) that is
+not part of these docs; "the spec" below means that document. These notes record the
+decisions taken where the spec was ambiguous, where python-statemachine's behaviour differs
+from the spec's assumptions, and where later work changed the design. The rule applied
+throughout: keep user code identical between local and distributed runs; when the library
+contradicts the spec, the library wins.
+
+Each decision is numbered (D1, D2...) so that the guides, the changelog and the code can
+refer to it.
 
 ## D1 — python-statemachine 3.x, not 2.x
 
