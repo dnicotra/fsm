@@ -7,12 +7,13 @@ $ labfsm --help
 `labfsm run` hosts machines; every other command is a **client** of a running system.
 
 All client commands find the bus in `--bus` or the `LABFSM_BUS` environment variable (default
-`nats://127.0.0.1:4222`): they need a NATS server, and wait for one if none answers at that
-address. Commands that act on machines (`send`, `abort`, `set`, `take`, `release`,
-`exclude`, `include`, `manual`) act as `--as USER` or `LABFSM_USER` (default
-`user@hostname`), and obey [ownership](../guides/ownership.md) like any other client. An
-operation the machine refuses exits with status **1** and prints the reason
-(`TransitionNotAllowed`, `NotOwner`, `SettingRejected`, `MachineDead`,
+`nats://127.0.0.1:4222`): they need a NATS server, and if none answers at that address
+within 5 seconds they exit with status **1** and `error: cannot reach the NATS server at
+URL` (`labfsm run`, instead, waits for its server). Commands that act on machines (`send`,
+`abort`, `set`, `take`, `release`, `exclude`, `include`, `manual`) act as `--as USER` or
+`LABFSM_USER` (default `user@hostname`), and obey [ownership](../guides/ownership.md) like
+any other client. An operation the machine refuses exits with status **1** and prints the
+reason (`TransitionNotAllowed`, `NotOwner`, `SettingRejected`, `MachineDead`,
 `CommandTimeout`...); a usage error exits with status **2**.
 
 | command | does |
@@ -34,7 +35,7 @@ $ labfsm run FILE [--domain D]... [--bus URL] [--ui] [--config deploy.yaml] [opt
 | option | default | |
 |---|---|---|
 | `FILE` | | Python file defining the machines: its `MACHINES` list, or else every `DistributedStateMachine` subclass with a `domain` defined in it |
-| `--domain`, `-d` | all | host only this domain (repeatable) |
+| `--domain`, `-d` | all | host only this domain (repeatable); one with no machine in FILE is a usage error |
 | `--bus` | `memory://` | `nats://host:port`; without it everything runs in this process; env `LABFSM_BUS` |
 | `--config` | | a [deploy.yaml](configuration.md#deployyaml) |
 | `--hb-interval` | `1.0` | heartbeat period in seconds (a machine is DEAD after 3 missed) |

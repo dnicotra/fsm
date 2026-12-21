@@ -200,21 +200,21 @@ class NatsTransport(Transport):
         if self._closed:
             raise TransportClosed("transport closed")
         nc = Client()
+        options: dict[str, Any] = {  # nats-py annotates the times as int; floats work
+            "name": self.name or "labfsm",
+            "allow_reconnect": True,
+            "max_reconnect_attempts": -1,
+            "reconnect_time_wait": self.reconnect_wait,
+            "connect_timeout": self.connect_timeout,
+            "ping_interval": 2,
+            "max_outstanding_pings": 2,
+            "disconnected_cb": self._on_disconnected,
+            "reconnected_cb": self._on_reconnected,
+            "error_cb": self._on_error,
+        }
         try:
             async with asyncio.timeout(self.initial_connect_timeout):
-                await nc.connect(
-                    self.url,
-                    name=self.name or "labfsm",
-                    allow_reconnect=True,
-                    max_reconnect_attempts=-1,
-                    reconnect_time_wait=self.reconnect_wait,
-                    connect_timeout=self.connect_timeout,
-                    ping_interval=2,
-                    max_outstanding_pings=2,
-                    disconnected_cb=self._on_disconnected,
-                    reconnected_cb=self._on_reconnected,
-                    error_cb=self._on_error,
-                )
+                await nc.connect(self.url, **options)
         except TimeoutError as err:
             with contextlib.suppress(Exception):
                 await nc.close()
