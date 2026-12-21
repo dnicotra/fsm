@@ -4,12 +4,12 @@ A high-voltage supply that ramps in steps, the way most drivers do it: a blockin
 sets a voltage, waits, and sets the next. While the ramp runs the machine still publishes its
 state, polls its readings and evaluates its rules, so a spark trips it in the middle of the
 ramp, `ramp_down` does not wait for the ramp to end, and `abort` stops it where it is.
-[`examples/ramp/hv_ramp.py`](https://github.com/dnicotra/fsm/blob/main/examples/ramp/hv_ramp.py)
+[`examples/ramp/hv_ramp.py`](https://github.com/dnicotra/labfsm/blob/main/examples/ramp/hv_ramp.py)
 
 **Shows:** [interruptible commands](../guides/commands.md): a long blocking callback in the
 transitional state's `after_` callback, `self.fsm_sleep()`, a rule that interrupts the ramp
 and one that lets it finish (`interrupt=False`), an interrupting event (`.interrupts()`),
-`abort`, a custom `predicate`, and [tests](https://github.com/dnicotra/fsm/blob/main/examples/ramp/test_hv_ramp.py)
+`abort`, a custom `predicate`, and [tests](https://github.com/dnicotra/labfsm/blob/main/examples/ramp/test_hv_ramp.py)
 of all of it.
 
 ```mermaid

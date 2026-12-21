@@ -2,11 +2,11 @@
 
 The smallest complete machine: three states, a temperature that is polled, a target that is
 validated, and a rule that trips the heater when it overheats.
-[`examples/hello/heater.py`](https://github.com/dnicotra/fsm/blob/main/examples/hello/heater.py)
+[`examples/hello/heater.py`](https://github.com/dnicotra/labfsm/blob/main/examples/hello/heater.py)
 
 **Shows:** `DistributedStateMachine`, `Monitored`, `Setting` with a range, `.when()`,
 `Tree.local`, handles (`send`, `params`, `wait_for`, `wait_param`), a simulator driven by
-a `sim_*` setting, and [tests](https://github.com/dnicotra/fsm/blob/main/examples/hello/test_heater.py).
+a `sim_*` setting, and [tests](https://github.com/dnicotra/labfsm/blob/main/examples/hello/test_heater.py).
 
 ```mermaid
 stateDiagram-v2

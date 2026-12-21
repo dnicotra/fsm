@@ -1,9 +1,9 @@
 # labfsm
 
-[![CI](https://github.com/dnicotra/fsm/actions/workflows/ci.yml/badge.svg)](https://github.com/dnicotra/fsm/actions/workflows/ci.yml)
-[![Docs](https://github.com/dnicotra/fsm/actions/workflows/docs.yml/badge.svg)](https://dnicotra.github.io/fsm/)
+[![CI](https://github.com/dnicotra/labfsm/actions/workflows/ci.yml/badge.svg)](https://github.com/dnicotra/labfsm/actions/workflows/ci.yml)
+[![Docs](https://github.com/dnicotra/labfsm/actions/workflows/docs.yml/badge.svg)](https://dnicotra.github.io/labfsm/)
 
-**📖 Documentation: <https://dnicotra.github.io/fsm/>**
+**📖 Documentation: <https://dnicotra.github.io/labfsm/>**
 
 **A lightweight, pure-Python way to run hierarchical, distributed state machines with their
 key parameters — for when Tango Controls or EPICS is too much.**
@@ -146,14 +146,14 @@ DAQ, authentication. Parameters can be exported to InfluxDB or Prometheus.
 
 ## Documentation
 
-The full documentation is at **<https://dnicotra.github.io/fsm/>**:
+The full documentation is at **<https://dnicotra.github.io/labfsm/>**:
 
-- [Getting started](https://dnicotra.github.io/fsm/getting-started/) — a one-hour tutorial,
+- [Getting started](https://dnicotra.github.io/labfsm/getting-started/) — a one-hour tutorial,
   from one machine to a distributed lab.
-- [Concepts](https://dnicotra.github.io/fsm/concepts/) — how it works.
-- [Guides](https://dnicotra.github.io/fsm/guides/) — instruments, rules, parameters,
+- [Concepts](https://dnicotra.github.io/labfsm/concepts/) — how it works.
+- [Guides](https://dnicotra.github.io/labfsm/guides/) — instruments, rules, parameters,
   ownership, panels, DAQ integration, testing, deployment.
-- [Examples](https://dnicotra.github.io/fsm/examples/) — runnable programs:
+- [Examples](https://dnicotra.github.io/labfsm/examples/) — runnable programs:
 
 | example | shows |
 |---|---|

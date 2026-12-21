@@ -281,7 +281,7 @@ Start the long command as a task, act while it runs, then check both sides:
 ```
 
 Trigger faults through the simulated hardware, as the
-[example's tests](https://github.com/dnicotra/fsm/blob/main/examples/ramp/test_hv_ramp.py)
+[example's tests](https://github.com/dnicotra/labfsm/blob/main/examples/ramp/test_hv_ramp.py)
 do. A `Setting` write is a command: it waits in line behind the command you are testing.
 
 ## Upgrading from earlier versions

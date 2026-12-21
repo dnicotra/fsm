@@ -2,7 +2,7 @@
 
 We'll wrap one instrument, a heater, as an labfsm machine. It has three states, a temperature
 we read, a target we set, and a protective rule. The complete file is
-[`examples/hello/heater.py`](https://github.com/dnicotra/fsm/blob/main/examples/hello/heater.py).
+[`examples/hello/heater.py`](https://github.com/dnicotra/labfsm/blob/main/examples/hello/heater.py).
 
 ```mermaid
 stateDiagram-v2

@@ -2,7 +2,7 @@
 
 Everything together: a power supply, a chiller, a digitizer and four HV channels, each its
 own machine, coordinated by a `Measurement` machine, with a synoptic web page.
-[`examples/lab/`](https://github.com/dnicotra/fsm/tree/main/examples/lab)
+[`examples/lab/`](https://github.com/dnicotra/labfsm/tree/main/examples/lab)
 
 ![The lab's synoptic](../assets/screenshots/ui-synoptic.png){ .screenshot }
 

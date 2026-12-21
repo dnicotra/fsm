@@ -2,7 +2,7 @@
 
 A SCPI bench power supply on a serial port — the pattern to copy for real hardware. It runs
 against a built-in simulator by default.
-[`examples/instrument/bench_psu.py`](https://github.com/dnicotra/fsm/blob/main/examples/instrument/bench_psu.py)
+[`examples/instrument/bench_psu.py`](https://github.com/dnicotra/labfsm/blob/main/examples/instrument/bench_psu.py)
 
 **Shows:** blocking driver calls in the machine's worker thread, a lock around each
 transaction, a reader that raises (quality `error`) versus a `link` parameter for rules,

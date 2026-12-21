@@ -2,7 +2,7 @@
 
 A pumping station and a high-voltage supply in two domains. The HV may only ramp up while
 the vacuum is good and trips by itself when it is lost — or when the gauge's process dies.
-[`examples/interlock/vacuum_hv.py`](https://github.com/dnicotra/fsm/blob/main/examples/interlock/vacuum_hv.py)
+[`examples/interlock/vacuum_hv.py`](https://github.com/dnicotra/labfsm/blob/main/examples/interlock/vacuum_hv.py)
 
 **Shows:** `Peer`, a predicate used both as a guard (`cond=`) and as a rule (`.when()`),
 `~` on a stale-aware predicate, hysteresis with two thresholds, `name=`, `tree.kill()`,

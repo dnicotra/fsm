@@ -6,6 +6,8 @@
   `labfsm`, `import labfsm`, run `labfsm run ...`. The environment variables are now
   `LABFSM_BUS` and `LABFSM_USER`, and the loggers `labfsm.*`. Bus subjects, the `fsm_*`
   hooks and other wire-level names are unchanged.
+  The repository is now `dnicotra/labfsm` and the documentation
+  <https://dnicotra.github.io/labfsm/>.
 
 - Fixed: on Python 3.11, stopping a machine while a command ran could hang forever
   (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
