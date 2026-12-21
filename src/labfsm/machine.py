@@ -69,20 +69,33 @@ class MachineRegistry:
     """
 
     def __init__(self) -> None:
+        """Create an empty registry."""
         self._classes: dict[str, type[DistributedStateMachine]] = {}
 
     def register(self, cls: type[DistributedStateMachine]) -> None:
-        """Register ``cls`` under its default full name (later definitions win)."""
+        """Register ``cls`` under its default full name (later definitions win).
+
+        Args:
+            cls: A machine class; ignored if it has no domain.
+        """
         if cls.fsm_domain is None:
             return
         self._classes[cls.fsm_default_name()] = cls
 
     def classes(self, domain: str | None = None) -> list[type[DistributedStateMachine]]:
-        """Registered classes, optionally filtered by domain."""
+        """Registered classes, optionally filtered by domain.
+
+        Args:
+            domain: Keep only the classes of this domain (``None``: all).
+        """
         return [c for c in self._classes.values() if domain is None or c.fsm_domain == domain]
 
     def get(self, name: str) -> type[DistributedStateMachine]:
-        """Class registered under full name ``name``."""
+        """Class registered under full name ``name``.
+
+        Args:
+            name: Full name, ``"DOMAIN::name"``.
+        """
         return self._classes[name]
 
     def domains(self) -> list[str]:
@@ -98,7 +111,11 @@ class MachineRegistry:
         return dict(self._classes)
 
     def restore(self, saved: dict[str, type[DistributedStateMachine]]) -> None:
-        """Restore contents saved with :meth:`save`."""
+        """Restore contents saved with :meth:`save`.
+
+        Args:
+            saved: What :meth:`save` returned.
+        """
         self._classes = dict(saved)
 
 
@@ -113,9 +130,13 @@ class MachineSpec:
     """How to build one hosted machine: class, instance name, constructor kwargs."""
 
     cls: type[DistributedStateMachine]
+    """The machine class."""
     name: str | None = None
+    """Instance name (``None``: the class's default name)."""
     kwargs: dict[str, Any] = field(default_factory=dict)
+    """Keyword arguments of the constructor."""
     domain: str | None = None
+    """Domain to host it in (``None``: the class's domain)."""
 
     @property
     def full_name(self) -> str:
@@ -138,12 +159,23 @@ def instance(
     domain: str | None = None,
     **kwargs: Any,
 ) -> MachineSpec:
-    """Describe one hosted instance: ``instance(HVChannel, name="ch03", channel=3)``."""
+    """Describe one hosted instance: ``instance(HVChannel, name="ch03", channel=3)``.
+
+    Args:
+        cls: The machine class.
+        name: Instance name (default: the class's ``name=`` keyword, or its name).
+        domain: Domain to host it in (default: the class's ``domain=`` keyword).
+        **kwargs: Passed to the class constructor.
+    """
     return MachineSpec(cls, name, kwargs, domain)
 
 
 def as_spec(item: MachineSpec | type[DistributedStateMachine]) -> MachineSpec:
-    """Accept a class or a :class:`MachineSpec`."""
+    """Accept a class or a :class:`MachineSpec`.
+
+    Args:
+        item: A machine class (hosted under its default name) or a spec.
+    """
     if isinstance(item, MachineSpec):
         return item
     if isinstance(item, type) and issubclass(item, DistributedStateMachine):
@@ -169,6 +201,12 @@ class MachineBinding:
     """Per-instance link to the runtime (or to nothing, for a plain local machine)."""
 
     def __init__(self, machine: DistributedStateMachine, host: MachineHost | None, name: str):
+        """
+        Args:
+            machine: The machine.
+            host: The runtime host of the machine, or ``None`` when it is not hosted.
+            name: Full name of the machine.
+        """
         self.machine = machine
         self.host = host
         self.name = name
@@ -179,11 +217,19 @@ class MachineBinding:
         return None if self.host is None else self.host.effective_owner()
 
     def is_excluded(self, child: str) -> bool:
-        """Whether this machine excluded ``child``."""
+        """Whether this machine excluded ``child``.
+
+        Args:
+            child: Full name of the child.
+        """
         return self.host is not None and child in self.host.excluded
 
     def proxy(self, rel: Relationship) -> Any:
-        """The instance-level proxy for relationship ``rel`` (cached)."""
+        """The instance-level proxy for relationship ``rel`` (cached).
+
+        Args:
+            rel: A relationship declared on the machine's class.
+        """
         p = self._proxies.get(rel.attr)
         if p is not None:
             return p
@@ -210,7 +256,11 @@ class MachineBinding:
 
 
 def binding(machine: Any) -> MachineBinding:
-    """Return the machine's :class:`MachineBinding` (creating an unhosted one)."""
+    """Return the machine's :class:`MachineBinding` (creating an unhosted one).
+
+    Args:
+        machine: A machine instance.
+    """
     b: MachineBinding | None = machine.__dict__.get("_fsm_binding")
     if b is None:
         b = MachineBinding(machine, None, type(machine).fsm_default_name())
@@ -236,6 +286,16 @@ def publish_param(
     runtime do that work for large values in the machine's worker thread; with ``large``
     the value is kept encoded only (``value`` is ignored). Safe to call from any thread:
     off the runtime's event loop the update is handed over to it.
+
+    Args:
+        machine: The machine that has the parameter.
+        name: Parameter name.
+        value: New value, already coerced to the parameter's type.
+        quality: ``"ok"`` or ``"error"``.
+        error: Error message when quality is ``"error"``, else ``None``.
+        packed: ``value`` already encoded, if done.
+        changed: Whether ``value`` differs from the last one, if already compared.
+        large: Keep the value encoded only (``packed`` is then required).
     """
     host = binding(machine).host
     if host is not None and not host.on_loop():
@@ -293,17 +353,40 @@ class DistributedMeta(StateMachineMetaclass):
     def __prepare__(
         mcs, cls_name: str, bases: tuple[type, ...], /, **kwargs: Any
     ) -> StateNamespace:
+        """Use a namespace that upgrades plain ``State`` objects to labfsm states.
+
+        Args:
+            cls_name: Name of the class being defined.
+            bases: Its base classes.
+            **kwargs: Class keywords (``domain=``, ``name=``).
+        """
         return StateNamespace()
 
     def __new__(
         mcs, cls_name: str, bases: tuple[type, ...], namespace: dict[str, Any], /, **kwargs: Any
     ) -> DistributedMeta:
         # positional-only: `name=` is a class keyword of DistributedStateMachine
+        """Create the class (the arguments are positional-only, so that ``name=`` stays free).
+
+        Args:
+            cls_name: Name of the class being defined.
+            bases: Its base classes.
+            namespace: Its body.
+            **kwargs: Class keywords (``domain=``, ``name=``).
+        """
         return super().__new__(mcs, cls_name, bases, dict(namespace), **kwargs)
 
     def __init__(
         cls, cls_name: str, bases: tuple[type, ...], namespace: dict[str, Any], /, **kwargs: Any
     ) -> None:
+        """Collect the class's parameters, relationships and rules, and register it.
+
+        Args:
+            cls_name: Name of the class being defined.
+            bases: Its base classes.
+            namespace: Its body.
+            **kwargs: Class keywords (``domain=``, ``name=``).
+        """
         name = cls_name
         for reserved in _RESERVED_EVENT_NAMES:
             value = namespace.get(reserved)
@@ -378,6 +461,13 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     def __init_subclass__(
         cls, domain: str | None = None, name: str | None = None, **kwargs: Any
     ) -> None:
+        """Record the class keywords ``domain=`` and ``name=`` (see the class docstring).
+
+        Args:
+            domain: Domain of the class's machines.
+            name: Default instance name (default: the class name).
+            **kwargs: Passed on to ``super().__init_subclass__``.
+        """
         super().__init_subclass__(**kwargs)
         if domain is not None:
             _check_token(domain, "domain")
@@ -392,6 +482,14 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         return f"{cls.fsm_domain}::{cls.fsm_basename}" if cls.fsm_domain else cls.fsm_basename
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Construct the machine, binding it to the domain that hosts it, if any.
+
+        When hosted and no ``model`` is given, :meth:`fsm_resume` picks the starting state.
+
+        Args:
+            *args: Passed on to python-statemachine's ``StateMachine``.
+            **kwargs: Passed on to python-statemachine's ``StateMachine``.
+        """
         hosting = _HOSTING.get()
         if hosting is not None:
             self.__dict__["_fsm_binding"] = MachineBinding(self, hosting.host, hosting.name)
@@ -474,6 +572,9 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         ``time.sleep`` in long synchronous callbacks (ramps, settling waits) so that an
         interruption takes effect without waiting for the sleep to end. In ``async``
         callbacks use ``asyncio.sleep``: they are cancelled directly.
+
+        Args:
+            seconds: How long to sleep.
         """
         token = _INTERRUPT.get()
         host = binding(self).host
@@ -488,7 +589,13 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
 
     async def run_blocking(self, fn: Callable[..., R], *args: Any, **kwargs: Any) -> R:
         """Run blocking ``fn(*args, **kwargs)`` in this machine's worker thread
-        (or a default thread when not hosted) without blocking the event loop."""
+        (or a default thread when not hosted) without blocking the event loop.
+
+        Args:
+            fn: The blocking function.
+            *args: Its positional arguments.
+            **kwargs: Its keyword arguments.
+        """
         host = binding(self).host
         call = functools.partial(fn, *args, **kwargs)
         if host is None:
@@ -513,7 +620,11 @@ _INTERRUPT: contextvars.ContextVar[threading.Event | None] = contextvars.Context
 
 
 def set_interrupt_token(token: threading.Event | None) -> None:
-    """Bind the interrupt flag read by ``fsm_interrupted``/``fsm_sleep`` in this context."""
+    """Bind the interrupt flag read by ``fsm_interrupted``/``fsm_sleep`` in this context.
+
+    Args:
+        token: The flag set when the running command is interrupted, or ``None``.
+    """
     _INTERRUPT.set(token)
 
 
@@ -549,17 +660,30 @@ def _resume_model(machine: DistributedStateMachine, host: MachineHost, field: st
 
 
 def hosting(host: MachineHost, name: str) -> contextvars.Token[_Hosting | None]:
-    """Enter the hosting context used while constructing a hosted machine."""
+    """Enter the hosting context used while constructing a hosted machine.
+
+    Args:
+        host: The runtime host that constructs the machine.
+        name: Full name of the machine.
+    """
     return _HOSTING.set(_Hosting(host, name))
 
 
 def end_hosting(token: contextvars.Token[_Hosting | None]) -> None:
-    """Leave the hosting context."""
+    """Leave the hosting context.
+
+    Args:
+        token: What :func:`hosting` returned.
+    """
     _HOSTING.reset(token)
 
 
 def relationships_targets(cls: type[DistributedStateMachine]) -> Iterable[tuple[str, str]]:
-    """``(kind, full_name)`` of every relationship target of ``cls``."""
+    """``(kind, full_name)`` of every relationship target of ``cls``.
+
+    Args:
+        cls: The machine class.
+    """
     for rel in cls.fsm_relationships.values():
         for n in rel.names:
             yield rel.kind, n

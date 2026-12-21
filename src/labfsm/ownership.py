@@ -32,13 +32,21 @@ log = logging.getLogger("labfsm.ownership")
 
 
 def lease_key(machine: str) -> str:
-    """KV key of a machine's ownership lease."""
+    """KV key of a machine's ownership lease.
+
+    Args:
+        machine: Full machine name.
+    """
     domain, name = split_name(machine)
     return f"owner.{domain}.{name}"
 
 
 def parent_key(machine: str) -> str:
-    """KV key of a machine's parent link."""
+    """KV key of a machine's parent link.
+
+    Args:
+        machine: Full machine name.
+    """
     domain, name = split_name(machine)
     return f"parent.{domain}.{name}"
 
@@ -52,6 +60,11 @@ class Ownership:
     """Live view of the ownership table, fed by KV watches."""
 
     def __init__(self, transport: Transport, lease_ttl: float = 10.0) -> None:
+        """
+        Args:
+            transport: The bus whose KV store holds the leases and parent links.
+            lease_ttl: Seconds a lease lives without renewal.
+        """
         self.transport = transport
         self.lease_ttl = lease_ttl
         self.leases: dict[str, Lease] = {}
@@ -103,12 +116,20 @@ class Ownership:
     # -- queries --------------------------------------------------------------------------
 
     def direct_owner(self, machine: str) -> str | None:
-        """Holder of the machine's own lease."""
+        """Holder of the machine's own lease.
+
+        Args:
+            machine: Full machine name.
+        """
         lease = self.leases.get(machine)
         return None if lease is None else lease.user
 
     def effective_owner(self, machine: str) -> str | None:
-        """Own lease, else the effective owner of the (non-excluding) parent."""
+        """Own lease, else the effective owner of the (non-excluding) parent.
+
+        Args:
+            machine: Full machine name.
+        """
         seen: set[str] = set()
         current: str | None = machine
         while current is not None and current not in seen:
@@ -124,7 +145,11 @@ class Ownership:
 
     async def fresh_effective_owner(self, machine: str) -> str | None:
         """Like :meth:`effective_owner`, but reading the KV store instead of the cached
-        table (used before taking a lease)."""
+        table (used before taking a lease).
+
+        Args:
+            machine: Full machine name.
+        """
         seen: set[str] = set()
         current: str | None = machine
         while current is not None and current not in seen:
@@ -142,12 +167,21 @@ class Ownership:
         return None
 
     def parent_of(self, machine: str) -> str | None:
-        """Parent machine name, if any."""
+        """Parent machine name, if any.
+
+        Args:
+            machine: Full machine name.
+        """
         link = self.links.get(machine)
         return None if link is None else link.parent
 
     def check(self, machine: str, cmd: CommandMsg) -> None:
-        """Raise :class:`NotOwner` unless ``cmd`` may act on ``machine``."""
+        """Raise :class:`NotOwner` unless ``cmd`` may act on ``machine``.
+
+        Args:
+            machine: Full machine name.
+            cmd: The command; its ``owner_token`` must match the effective owner.
+        """
         owner = self.effective_owner(machine)
         if owner is None or cmd.owner_token == owner:
             return
@@ -161,7 +195,14 @@ class Ownership:
     async def set_parent_link(
         self, child: str, parent: str, excluded: bool, only_if_missing: bool = False
     ) -> None:
-        """Store ``child``'s parent link."""
+        """Store ``child``'s parent link.
+
+        Args:
+            child: Full name of the child.
+            parent: Full name of the parent.
+            excluded: Whether the parent excludes the child.
+            only_if_missing: Leave an existing link as it is.
+        """
         data = encode(ParentLink(parent=parent, excluded=excluded))
         try:
             if only_if_missing:
@@ -188,6 +229,13 @@ class Ownership:
         Fails with :class:`NotOwner` if someone else owns it (directly or through a parent)
         unless ``force``. With ``renew`` the lease is renewed in the background until
         :meth:`release`; otherwise it simply expires after ``ttl``.
+
+        Args:
+            machine: Full machine name.
+            user: The new owner.
+            force: Take it even from another owner.
+            renew: Renew the lease until :meth:`release`.
+            ttl: Lease lifetime in seconds (default: ``lease_ttl``).
         """
         ttl = ttl or self.lease_ttl
         current = await self.fresh_effective_owner(machine)
@@ -220,7 +268,13 @@ class Ownership:
         return holder
 
     async def release(self, machine: str, user: str, *, force: bool = False) -> None:
-        """Release ``user``'s lease on ``machine`` (any lease with ``force``)."""
+        """Release ``user``'s lease on ``machine`` (any lease with ``force``).
+
+        Args:
+            machine: Full machine name.
+            user: The owner releasing it.
+            force: Delete the lease whoever holds it.
+        """
         holder = self._holders.pop(machine, None)
         if holder is not None:
             holder.stop()
@@ -240,6 +294,13 @@ class LeaseHolder:
     """Renews one lease every ``ttl / 3`` seconds until stopped."""
 
     def __init__(self, transport: Transport, key: str, data: bytes, ttl: float) -> None:
+        """
+        Args:
+            transport: The bus whose KV store holds the lease.
+            key: KV key of the lease (see :func:`lease_key`).
+            data: Encoded lease value written at each renewal.
+            ttl: Seconds the lease lives without renewal.
+        """
         self.transport = transport
         self.key = key
         self.data = data

@@ -28,6 +28,10 @@ class WorkerThread:
     """One thread that runs submitted calls one at a time, in order."""
 
     def __init__(self, name: str) -> None:
+        """
+        Args:
+            name: Thread name (shown in logs and debuggers).
+        """
         self.name = name
         self.ident: int | None = None
         """Thread id once started (``None`` before the first call)."""
@@ -48,7 +52,11 @@ class WorkerThread:
         return threading.get_ident() == self.ident
 
     def submit(self, fn: Callable[[], R]) -> Future[R]:
-        """Queue ``fn()``; its result or exception goes to the returned future."""
+        """Queue ``fn()``; its result or exception goes to the returned future.
+
+        Args:
+            fn: The call to run, without arguments (use ``functools.partial`` for them).
+        """
         future: Future[R] = Future()
         with self._cond:
             if self._closed:
@@ -66,6 +74,10 @@ class WorkerThread:
 
         Returns ``True`` as soon as ``stop`` is set (checked before each queued call), else
         ``False`` once the time is up. Called outside the worker thread it just waits.
+
+        Args:
+            seconds: How long to wait.
+            stop: Event that ends the wait early when set.
         """
         if not self.on_thread():
             if stop is None:

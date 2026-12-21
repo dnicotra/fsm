@@ -24,6 +24,12 @@ class FakeInstrument:
     """
 
     def __init__(self, latency: float = 0.0, **registers: Any) -> None:
+        """
+        Args:
+            latency: Seconds every call sleeps.
+            **registers: Initial register values (names are upper-cased):
+                ``FakeInstrument(volt=0.0)``.
+        """
         self.latency = latency
         self.registers: dict[str, Any] = {k.upper(): v for k, v in registers.items()}
         self.log: list[str] = []
@@ -32,7 +38,11 @@ class FakeInstrument:
         self.connected = True
 
     def fail(self, message: str = "instrument not responding") -> None:
-        """Make every following call raise :class:`InstrumentError`."""
+        """Make every following call raise :class:`InstrumentError`.
+
+        Args:
+            message: Message of the raised errors.
+        """
         self._fail = message
 
     def heal(self) -> None:
@@ -47,14 +57,22 @@ class FakeInstrument:
         self.log.append(line)
 
     def write(self, line: str) -> None:
-        """``"KEY value"`` stores ``value`` (converted to float when possible)."""
+        """``"KEY value"`` stores ``value`` (converted to float when possible).
+
+        Args:
+            line: The command line, e.g. ``"VOLT 5"``.
+        """
         with self._lock:
             self._io(line)
             key, _, raw = line.partition(" ")
             self.registers[key.upper()] = _parse(raw.strip())
 
     def query(self, line: str) -> str:
-        """``"KEY?"`` returns the register (or :meth:`compute`'s answer) as text."""
+        """``"KEY?"`` returns the register (or :meth:`compute`'s answer) as text.
+
+        Args:
+            line: The query, e.g. ``"VOLT?"``.
+        """
         with self._lock:
             self._io(line)
             key = line.strip().rstrip("?").upper()
@@ -63,16 +81,30 @@ class FakeInstrument:
             return str(self.compute(key))
 
     def compute(self, key: str) -> Any:
-        """Answer queries for derived quantities; override in subclasses."""
+        """Answer queries for derived quantities; override in subclasses.
+
+        Args:
+            key: The upper-cased register name of the query.
+        """
         raise InstrumentError(f"unknown query {key}?")
 
     def get(self, key: str, default: Any = None) -> Any:
-        """Read a register directly (no latency, no faults)."""
+        """Read a register directly (no latency, no faults).
+
+        Args:
+            key: Register name (any case).
+            default: Returned for a register never set.
+        """
         with self._lock:
             return self.registers.get(key.upper(), default)
 
     def set(self, key: str, value: Any) -> None:
-        """Set a register directly (no latency, no faults)."""
+        """Set a register directly (no latency, no faults).
+
+        Args:
+            key: Register name (any case).
+            value: The value.
+        """
         with self._lock:
             self.registers[key.upper()] = value
 

@@ -60,7 +60,12 @@ async def tree_factory() -> AsyncIterator[TreeFactory]:
 @pytest.fixture
 async def tree(request: pytest.FixtureRequest, tree_factory: TreeFactory) -> Tree:
     """A started local tree of the machines given by ``@pytest.mark.machines(...)``
-    (keyword arguments of the marker go to ``Tree.local``)."""
+    (keyword arguments of the marker go to ``Tree.local``).
+
+    Args:
+        request: pytest's request (to read the marker).
+        tree_factory: The :func:`tree_factory` fixture.
+    """
     marker = request.node.get_closest_marker("machines")
     if marker is None:
         raise pytest.UsageError("the 'tree' fixture needs @pytest.mark.machines(...)")
@@ -68,7 +73,11 @@ async def tree(request: pytest.FixtureRequest, tree_factory: TreeFactory) -> Tre
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Register the ``machines`` marker."""
+    """Register the ``machines`` marker.
+
+    Args:
+        config: pytest's configuration.
+    """
     config.addinivalue_line(
         "markers", "machines(*classes, **tree_kwargs): machines of the tree fixture"
     )

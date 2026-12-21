@@ -112,7 +112,9 @@ class MemoryBus:
     max_payload: int = DEFAULT_MAX_PAYLOAD
     """Largest message accepted, like a NATS server's ``max_payload``."""
     clients: set[MemoryTransport] = field(default_factory=set)
+    """Connections on the bus."""
     kv: dict[str, _KVItem] = field(default_factory=dict)
+    """The key-value store."""
     _rev: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
     def transport(self) -> MemoryTransport:
@@ -169,6 +171,11 @@ class MemoryTransport(Transport):
     """One client connection to a :class:`MemoryBus`."""
 
     def __init__(self, bus: MemoryBus | None = None) -> None:
+        """
+        Args:
+            bus: The bus to join; a new private one if ``None``. Transports on the same bus
+                reach each other.
+        """
         self.bus = bus if bus is not None else MemoryBus()
         self._subs: set[_Sub] = set()
         self._servers: set[_Server] = set()
@@ -181,12 +188,18 @@ class MemoryTransport(Transport):
     # -- lifecycle --------------------------------------------------------------------
 
     async def connect(self) -> None:
+        """Join the bus. Idempotent.
+
+        Raises:
+            TransportClosed: the transport was closed.
+        """
         if self._closed:
             raise TransportClosed("transport closed")
         self.bus.clients.add(self)
         self._connected = True
 
     async def close(self) -> None:
+        """Leave the bus and stop every subscription, server and watch. Idempotent."""
         if self._closed:
             return
         self._closed = True
@@ -202,13 +215,20 @@ class MemoryTransport(Transport):
 
     @property
     def connected(self) -> bool:
+        """Whether this connection is on the bus (see :meth:`set_connected`)."""
         return self._connected
 
     def add_connection_listener(self, listener: ConnectionListener) -> None:
+        """Register a coroutine called by :meth:`set_connected` with the new state.
+
+        Args:
+            listener: Called with ``True`` or ``False``.
+        """
         self._listeners.append(listener)
 
     @property
     def max_payload(self) -> int:
+        """The bus's ``max_payload`` (1 MiB unless the bus was given another)."""
         return self.bus.max_payload
 
     def _check_size(self, data: bytes, what: str = "message") -> None:
@@ -221,6 +241,9 @@ class MemoryTransport(Transport):
         While disconnected nothing is delivered to or from this connection, requests to it
         get no responders, and KV changes are missed; on reconnection KV watches replay the
         current contents (as a NATS watcher re-subscribing would).
+
+        Args:
+            connected: ``False`` to drop the connection, ``True`` to restore it.
         """
         if connected == self._connected or self._closed:
             return
@@ -245,6 +268,15 @@ class MemoryTransport(Transport):
     # -- pub/sub ----------------------------------------------------------------------
 
     async def publish(self, subject: str, data: bytes) -> None:
+        """Publish ``data`` on ``subject``; dropped silently while disconnected.
+
+        Args:
+            subject: Subject to publish on.
+            data: The payload.
+
+        Raises:
+            PayloadTooLarge: ``data`` is larger than :attr:`max_payload`.
+        """
         self._check_size(data)
         if not self._connected:
             return  # dropped, like a publish during a network outage
@@ -256,6 +288,12 @@ class MemoryTransport(Transport):
                     sub.queue.put_nowait((subject, data))
 
     async def subscribe(self, pattern: str, handler: Handler) -> Subscription:
+        """Deliver every message matching ``pattern`` to ``handler``, in order.
+
+        Args:
+            pattern: Subject pattern.
+            handler: Called with ``(subject, payload)``.
+        """
         self._check()
         sub = _Sub(self, pattern, handler)
         self._subs.add(sub)
@@ -264,6 +302,21 @@ class MemoryTransport(Transport):
     # -- request/reply ----------------------------------------------------------------
 
     async def request(self, subject: str, data: bytes, timeout: float) -> bytes:
+        """Send a request to the first server of ``subject`` and wait for its reply.
+
+        Like NATS, a plain subscription to ``subject`` with no server makes the request time
+        out rather than fail fast, and a reply larger than :attr:`max_payload` is not sent.
+
+        Args:
+            subject: Subject of the service.
+            data: The request payload.
+            timeout: Seconds to wait for the reply.
+
+        Raises:
+            NoResponders: nobody serves or subscribes to ``subject``.
+            TransportTimeout: no reply within ``timeout`` seconds.
+            TransportClosed: the transport is not connected.
+        """
         self._check()
         self._check_size(data, "request")
         server = None
@@ -313,6 +366,12 @@ class MemoryTransport(Transport):
         return reply
 
     async def serve(self, subject: str, handler: RequestHandler) -> Subscription:
+        """Answer requests on ``subject`` with ``handler``.
+
+        Args:
+            subject: Subject to serve (may be a pattern).
+            handler: Called with ``(subject, payload)``; returns the reply.
+        """
         self._check()
         server = _Server(self, subject, handler)
         self._servers.add(server)
@@ -321,11 +380,26 @@ class MemoryTransport(Transport):
     # -- KV ---------------------------------------------------------------------------
 
     async def kv_put(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        """Store ``value``; with ``ttl`` the key expires ``ttl`` s after this put.
+        Returns the new revision.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
         self._check()
         self._check_size(value, "KV value")
         return self.bus._store(key, value, ttl)
 
     async def kv_create(self, key: str, value: bytes, ttl: float | None = None) -> int:
+        """Store ``value`` only if ``key`` is absent (or expired). Raises :class:`KeyExists`.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
         self._check()
         self._check_size(value, "KV value")
         if self.bus._live(key) is not None:
@@ -335,6 +409,15 @@ class MemoryTransport(Transport):
     async def kv_update(
         self, key: str, value: bytes, revision: int, ttl: float | None = None
     ) -> int:
+        """Store ``value`` only if the current revision is ``revision``.
+        Raises :class:`KeyExists` otherwise.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            value: The value.
+            revision: The revision the caller last read.
+            ttl: Lifetime in seconds (``None``: no expiry).
+        """
         self._check()
         self._check_size(value, "KV value")
         item = self.bus._live(key)
@@ -343,11 +426,24 @@ class MemoryTransport(Transport):
         return self.bus._store(key, value, ttl)
 
     async def kv_get(self, key: str) -> KVEntry | None:
+        """Return the live entry for ``key`` or ``None``.
+
+        Args:
+            key: KV key (dot-separated tokens).
+        """
         self._check()
         item = self.bus._live(key)
         return None if item is None else KVEntry(key, item.value, item.revision)
 
     async def kv_delete(self, key: str, revision: int | None = None) -> None:
+        """Delete ``key``; with ``revision``, only at that revision (else :class:`KeyExists`).
+
+        A missing key is not an error.
+
+        Args:
+            key: KV key (dot-separated tokens).
+            revision: Delete only if this is the current revision.
+        """
         self._check()
         item = self.bus._live(key)
         if item is None:
@@ -357,6 +453,13 @@ class MemoryTransport(Transport):
         self.bus._remove(key, notify=True)
 
     async def kv_watch(self, pattern: str, handler: KVHandler) -> Subscription:
+        """Call ``handler`` for every live key matching ``pattern`` now, then for every
+        change (put, delete, expiry). Returns once the current entries are delivered.
+
+        Args:
+            pattern: Key pattern.
+            handler: Called with ``(key, value)``; ``value`` is ``None`` for a deletion or expiry.
+        """
         self._check()
         watch = _Watch(self, pattern, handler)
         self._watches.add(watch)

@@ -87,7 +87,11 @@ SNAPSHOT_TIMEOUT = 2.0
 
 
 def split_name(full: str) -> tuple[str, str]:
-    """``"PSU::ps1"`` -> ``("PSU", "ps1")``."""
+    """``"PSU::ps1"`` -> ``("PSU", "ps1")``.
+
+    Args:
+        full: Full machine name.
+    """
     if "::" not in full:
         raise ValueError(f"machine names look like 'DOMAIN::Name', got {full!r}")
     domain, name = full.split("::", 1)
@@ -99,7 +103,11 @@ _BRACE = re.compile(r"\{([^{}]*)\}")
 
 def expand_names(pattern: str) -> list[str]:
     """Brace expansion: ``"HV::ch{00..03}"`` -> ``HV::ch00 .. HV::ch03``;
-    ``"X::{a,b}"`` -> ``X::a, X::b``. Zero padding follows the start bound."""
+    ``"X::{a,b}"`` -> ``X::a, X::b``. Zero padding follows the start bound.
+
+    Args:
+        pattern: A machine name, possibly with one brace group.
+    """
     m = _BRACE.search(pattern)
     if not m:
         return [pattern]
@@ -121,7 +129,11 @@ def expand_names(pattern: str) -> list[str]:
 
 
 def subject_base(full: str) -> str:
-    """Internal subject prefix of a machine's publications (never shown to users)."""
+    """Internal subject prefix of a machine's publications (never shown to users).
+
+    Args:
+        full: Full machine name.
+    """
     domain, name = split_name(full)
     return f"fsm.{domain}.{name}"
 
@@ -131,13 +143,22 @@ def rpc_subject(full: str, kind: str) -> str:
 
     Kept outside ``fsm.<domain>.<name>.>`` so that a proxy's subscription to the
     publications never counts as a responder (see decisions.md, D14).
+
+    Args:
+        full: Full machine name.
+        kind: ``"cmd"`` or ``"snapshot"``.
     """
     domain, name = split_name(full)
     return f"fsm.{domain}._rpc.{name}.{kind}"
 
 
 def state_matches(state: str, wanted: str) -> bool:
-    """Whether published ``state`` (comma-joined configuration) contains ``wanted``."""
+    """Whether published ``state`` (comma-joined configuration) contains ``wanted``.
+
+    Args:
+        state: The published state, e.g. ``"on,ramping"`` for a compound state.
+        wanted: One state id.
+    """
     return wanted in state.split(",")
 
 
@@ -145,7 +166,12 @@ def state_matches(state: str, wanted: str) -> bool:
 
 
 def raise_for_reply(reply: CommandReply, cmd: CommandMsg) -> None:
-    """Re-raise a failed reply as the same exception type the owner side raised."""
+    """Re-raise a failed reply as the same exception type the owner side raised.
+
+    Args:
+        reply: The owner side's reply.
+        cmd: The command it answers (for the error messages).
+    """
     if reply.ok:
         return
     etype, emsg = reply.error_type or "RemoteError", reply.error_msg or ""
@@ -181,6 +207,11 @@ class RemoteMachine:
     """The directory's live view of one machine."""
 
     def __init__(self, directory: Directory, name: str) -> None:
+        """
+        Args:
+            directory: The directory that tracks this machine.
+            name: Full machine name (``"DOMAIN::name"``).
+        """
         self.directory = directory
         self.name = name
         self.domain, self.short = split_name(name)
@@ -210,11 +241,19 @@ class RemoteMachine:
     # -- listeners ------------------------------------------------------------------------
 
     def add_listener(self, fn: ChangeListener) -> None:
-        """Register ``fn(remote, kind)`` called on every change."""
+        """Register ``fn(remote, kind)`` called on every change.
+
+        Args:
+            fn: See :data:`ChangeListener`.
+        """
         self._listeners.append(fn)
 
     def remove_listener(self, fn: ChangeListener) -> None:
-        """Unregister a listener."""
+        """Unregister a listener.
+
+        Args:
+            fn: A listener given to :meth:`add_listener`; unknown ones are ignored.
+        """
         with contextlib.suppress(ValueError):
             self._listeners.remove(fn)
 
@@ -242,7 +281,11 @@ class RemoteMachine:
             self._resync_task.cancel()
 
     async def wait_ready(self, timeout: float = SNAPSHOT_TIMEOUT * 2) -> None:
-        """Wait until the first snapshot (or a DEAD verdict) is in."""
+        """Wait until the first snapshot (or a DEAD verdict) is in.
+
+        Args:
+            timeout: Most seconds to wait; returns anyway after it.
+        """
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(timeout):  # not wait_for: see MachineHost._worker
                 await self._ready.wait()
@@ -333,7 +376,11 @@ class RemoteMachine:
             self._notify("param")
 
     def mark_dead(self, reason: str) -> None:
-        """Switch to the DEAD pseudo-state; parameters become stale."""
+        """Switch to the DEAD pseudo-state; parameters become stale.
+
+        Args:
+            reason: Why, for the logs.
+        """
         if self.state == DEAD and not self.alive:
             self._ready.set()
             return
@@ -400,6 +447,10 @@ class RemoteMachine:
     async def command(self, cmd: CommandMsg, timeout: float = DEFAULT_TIMEOUT) -> CommandReply:
         """Send ``cmd`` to the owner side and return its (successful) reply.
 
+        Args:
+            cmd: The command message.
+            timeout: Seconds to wait for the owner side's reply.
+
         Raises:
             MachineDead, CommandTimeout, TransitionNotAllowed, NotOwner, SettingRejected,
             RemoteError.
@@ -439,6 +490,12 @@ class Directory:
     """Tracks remote machines over a transport (one per runtime or client)."""
 
     def __init__(self, transport: Transport, hb_interval: float = 1.0) -> None:
+        """
+        Args:
+            transport: The bus to listen on.
+            hb_interval: Heartbeat period assumed for a domain until its own heartbeat
+                announces one; a domain silent for 3 periods is DEAD.
+        """
         self.transport = transport
         self.hb_interval = hb_interval
         self.remotes: dict[str, RemoteMachine] = {}
@@ -474,11 +531,19 @@ class Directory:
         self._started = False
 
     def add_listener(self, fn: ChangeListener) -> None:
-        """Called for every change of every tracked machine."""
+        """Called for every change of every tracked machine.
+
+        Args:
+            fn: See :data:`ChangeListener`.
+        """
         self._listeners.append(fn)
 
     def remove_listener(self, fn: ChangeListener) -> None:
-        """Unregister a directory-wide listener."""
+        """Unregister a directory-wide listener.
+
+        Args:
+            fn: A listener given to :meth:`add_listener`; unknown ones are ignored.
+        """
         with contextlib.suppress(ValueError):
             self._listeners.remove(fn)
 
@@ -490,7 +555,11 @@ class Directory:
                 log.exception("directory listener failed")
 
     def get(self, name: str) -> RemoteMachine:
-        """Return the tracked view of ``name``, starting to track it if needed."""
+        """Return the tracked view of ``name``, starting to track it if needed.
+
+        Args:
+            name: Full machine name.
+        """
         remote = self.remotes.get(name)
         if remote is None:
             remote = RemoteMachine(self, name)
@@ -499,7 +568,11 @@ class Directory:
         return remote
 
     async def ensure(self, name: str) -> RemoteMachine:
-        """Like :meth:`get`, then wait for the first snapshot (or DEAD)."""
+        """Like :meth:`get`, then wait for the first snapshot (or DEAD).
+
+        Args:
+            name: Full machine name.
+        """
         remote = self.get(name)
         await remote.wait_ready()
         return remote
@@ -599,15 +672,31 @@ class _RelParamRef(ParamPredicates):
 
 
 class _ClassParams:
+    """``rel.params``: parameter references of a related machine, for predicates."""
+
     def __init__(self, rel: Relationship) -> None:
+        """
+        Args:
+            rel: The relationship.
+        """
         self._rel = rel
 
     def __getattr__(self, name: str) -> _RelParamRef:
+        """``rel.params.<name>``: a reference that builds predicates (``.above(x)``...).
+
+        Args:
+            name: Parameter name (not checked).
+        """
         if name.startswith("_"):
             raise AttributeError(name)
         return _RelParamRef(self._rel, name)
 
     def __getitem__(self, name: str) -> _RelParamRef:
+        """``rel.params["name"]``: like attribute access.
+
+        Args:
+            name: Parameter name (not checked).
+        """
         return _RelParamRef(self._rel, name)
 
 
@@ -618,6 +707,11 @@ class Relationship:
     can_command = False
 
     def __init__(self, target: str) -> None:
+        """
+        Args:
+            target: Full machine name (``"DOMAIN::name"``); brace ranges such as
+                ``"HV::ch{00..15}"`` expand to several machines.
+        """
         self.target = target
         self.names = expand_names(target)
         for n in self.names:
@@ -625,9 +719,22 @@ class Relationship:
         self.attr = ""
 
     def __set_name__(self, owner: type, name: str) -> None:
+        """Take the attribute name as the relationship name.
+
+        Args:
+            owner: The machine class.
+            name: The attribute name.
+        """
         self.attr = name
 
     def __get__(self, instance: Any, owner: type | None = None) -> Any:
+        """The proxy of the related machine(s) on a machine; the relationship itself on the
+        class (to build predicates).
+
+        Args:
+            instance: The machine, or ``None`` on class access.
+            owner: The machine class.
+        """
         if instance is None:
             return self
         from .machine import binding
@@ -636,7 +743,11 @@ class Relationship:
 
     # class-level predicates
     def is_(self, *states: str) -> Predicate:
-        """Predicate: the related machine is in one of ``states``."""
+        """Predicate: the related machine is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return StateIs(self, states)
 
     def is_dead(self) -> Predicate:
@@ -649,6 +760,7 @@ class Relationship:
         return _ClassParams(self)
 
     def __repr__(self) -> str:
+        """``Child('PSU::ps1')``."""
         return f"{type(self).__name__}({self.target!r})"
 
 
@@ -660,6 +772,13 @@ class Child(Relationship):
     can_command = True
 
     def __init__(self, target: str) -> None:
+        """
+        Args:
+            target: Full name of the child machine (``"DOMAIN::name"``).
+
+        Raises:
+            ValueError: ``target`` names more than one machine.
+        """
         super().__init__(target)
         if len(self.names) != 1:
             raise ValueError(f"Child() takes one machine; use Children() for {target!r}")
@@ -671,31 +790,59 @@ class Peer(Relationship):
     kind = "peer"
 
     def __init__(self, target: str) -> None:
+        """
+        Args:
+            target: Full name of the peer machine (``"DOMAIN::name"``).
+
+        Raises:
+            ValueError: ``target`` names more than one machine.
+        """
         super().__init__(target)
         if len(self.names) != 1:
             raise ValueError(f"Peer() takes one machine, got {target!r}")
 
 
 class Children(Relationship):
-    """A group of child machines, e.g. ``Children("HV::ch{00..15}")``."""
+    """A group of child machines, e.g. ``Children("HV::ch{00..15}")``.
+
+    Args:
+        target: Full machine names, with brace ranges (``"HV::ch{00..15}"``) or lists
+            (``"PSU::{a,b}"``).
+    """
 
     kind = "children"
     can_command = True
 
     def any(self, *states: str) -> Predicate:
-        """Predicate: at least one non-excluded child is in one of ``states``."""
+        """Predicate: at least one non-excluded child is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return ChildrenPredicate(self, "any", states)
 
     def all(self, *states: str) -> Predicate:
-        """Predicate: every non-excluded child is in one of ``states``."""
+        """Predicate: every non-excluded child is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return ChildrenPredicate(self, "all", states)
 
     def none(self, *states: str) -> Predicate:
-        """Predicate: no non-excluded child is in one of ``states``."""
+        """Predicate: no non-excluded child is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return ChildrenPredicate(self, "none", states)
 
     def count(self, *states: str) -> CountExpr:
-        """Compare to an int to build a predicate: ``chans.count("on") >= 3``."""
+        """Compare to an int to build a predicate: ``chans.count("on") >= 3``.
+
+        Args:
+            *states: State ids a child is counted in.
+        """
         return CountExpr(self, states)
 
     def any_dead(self) -> Predicate:
@@ -710,6 +857,11 @@ class ParamView:
     """One parameter of a related machine as seen through a proxy."""
 
     def __init__(self, proxy: _BaseProxy, name: str) -> None:
+        """
+        Args:
+            proxy: The proxy of the machine that has the parameter.
+            name: Parameter name.
+        """
         self._proxy = proxy
         self.name = name
 
@@ -757,12 +909,18 @@ class ParamView:
         return None
 
     async def set(self, value: Any, timeout: float = DEFAULT_TIMEOUT) -> Any:
-        """Write a Setting (Child proxies and handles only). Returns the accepted value."""
+        """Write a Setting (Child proxies and handles only). Returns the accepted value.
+
+        Args:
+            value: The new value; validated on the owner side.
+            timeout: Seconds to wait for the owner side's reply.
+        """
         if not self._proxy._can_command:
             raise CommandRejected(f"{self._proxy.name}: peers are read-only")
         return await self._proxy._set_param(self.name, value, timeout)
 
     def __repr__(self) -> str:
+        """``<param PSU::ps1.voltage=12.0 (ok)>``."""
         return f"<param {self._proxy.name}.{self.name}={self.value!r} ({self.quality})>"
 
 
@@ -770,17 +928,32 @@ class ParamsView:
     """``proxy.params.<name>`` / ``proxy.params["name"]``."""
 
     def __init__(self, proxy: _BaseProxy) -> None:
+        """
+        Args:
+            proxy: The proxy of the machine whose parameters are viewed.
+        """
         self._proxy = proxy
 
     def __getattr__(self, name: str) -> ParamView:
+        """The view of parameter ``name`` (names are not checked).
+
+        Args:
+            name: Parameter name.
+        """
         if name.startswith("_"):
             raise AttributeError(name)
         return ParamView(self._proxy, name)
 
     def __getitem__(self, name: str) -> ParamView:
+        """The view of parameter ``name`` (names are not checked).
+
+        Args:
+            name: Parameter name.
+        """
         return ParamView(self._proxy, name)
 
     def __iter__(self) -> Iterator[ParamView]:
+        """Iterate over the remote machine's parameters, as its metadata lists them."""
         r = self._proxy._remote
         names: list[str] = []
         if r is not None:
@@ -798,6 +971,11 @@ class _BaseProxy:
     _can_command = False
 
     def __init__(self, remote: RemoteMachine | None, name: str) -> None:
+        """
+        Args:
+            remote: The tracked view of the machine (``None`` when not connected).
+            name: Full machine name.
+        """
         self._remote = remote
         self.name = name
 
@@ -808,7 +986,11 @@ class _BaseProxy:
 
     def is_(self, *states: str) -> bool:
         """Whether the machine is in one of ``states`` (never true for DEAD/UNKNOWN
-        unless asked for explicitly)."""
+        unless asked for explicitly).
+
+        Args:
+            *states: State ids.
+        """
         st = self.state
         return any(state_matches(st, s) for s in states)
 
@@ -845,6 +1027,7 @@ class _BaseProxy:
         raise NotImplementedError
 
     def __repr__(self) -> str:
+        """``<ChildProxy PSU::ps1 state=on>``."""
         return f"<{type(self).__name__} {self.name} state={self.state}>"
 
 
@@ -863,6 +1046,11 @@ class _CommandingProxy(_BaseProxy):
 
         Returns the machine's new state. Raises ``TransitionNotAllowed`` if rejected,
         ``MachineDead``, ``CommandTimeout`` or ``NotOwner``.
+
+        Args:
+            event: Event name.
+            timeout: Seconds to wait for the owner side's reply.
+            **kwargs: Event arguments, passed to the callbacks.
         """
         if self._remote is None:
             raise MachineDead(f"{self.name}: not connected to a runtime")
@@ -878,7 +1066,13 @@ class _CommandingProxy(_BaseProxy):
         return reply.result
 
     async def control(self, action: str, timeout: float = DEFAULT_TIMEOUT, **kwargs: Any) -> Any:
-        """Run an administrative action on the owner side (used by ownership helpers)."""
+        """Run an administrative action on the owner side (used by ownership helpers).
+
+        Args:
+            action: Action name (``"abort"``, ``"exclude"``, ``"include"``, ``"manual"``...).
+            timeout: Seconds to wait for the owner side's reply.
+            **kwargs: Arguments of the action.
+        """
         if self._remote is None:
             raise MachineDead(f"{self.name}: not connected to a runtime")
         reply = await self._remote.command(self._command_msg("control", action, kwargs), timeout)
@@ -888,7 +1082,11 @@ class _CommandingProxy(_BaseProxy):
         """Interrupt the command the machine is running and drop the commands waiting
         behind it (their senders get :class:`~labfsm.errors.CommandInterrupted`). Does not
         wait in line. Returns whether a running command was interrupted. Automatic
-        transitions, setting writes and control actions are never interrupted."""
+        transitions, setting writes and control actions are never interrupted.
+
+        Args:
+            timeout: Seconds to wait for the owner side's reply.
+        """
         return bool(await self.control("abort", timeout=timeout))
 
 
@@ -903,6 +1101,14 @@ class ChildProxy(_CommandingProxy):
         token: Callable[[], str | None],
         excluded: Callable[[str], bool],
     ) -> None:
+        """
+        Args:
+            remote: The tracked view of the child (``None`` when not connected).
+            name: Full name of the child.
+            parent: Full name of the parent, sent as the commands' sender.
+            token: Returns the owner token to attach to commands.
+            excluded: Returns whether the parent excludes a child, by name.
+        """
         super().__init__(remote, name)
         self._parent = parent
         self._token = token
@@ -926,14 +1132,24 @@ class ChildProxy(_CommandingProxy):
         )
 
     async def send(self, event: str, timeout: float = DEFAULT_TIMEOUT, **kwargs: Any) -> str | None:
-        """Send ``event`` (skipped, returning ``None``, if this child is excluded)."""
+        """Send ``event`` (skipped, returning ``None``, if this child is excluded).
+
+        Args:
+            event: Event name.
+            timeout: Seconds to wait for the owner side's reply.
+            **kwargs: Event arguments, passed to the callbacks.
+        """
         if self.excluded:
             log.info("%s: not sending %r to excluded child %s", self._parent, event, self.name)
             return None
         return await super().send(event, timeout=timeout, **kwargs)
 
     async def abort(self, timeout: float = DEFAULT_TIMEOUT) -> bool:
-        """``abort`` (skipped, returning ``False``, if this child is excluded)."""
+        """``abort`` (skipped, returning ``False``, if this child is excluded).
+
+        Args:
+            timeout: Seconds to wait for the owner side's reply.
+        """
         if self.excluded:
             return False
         return await super().abort(timeout=timeout)
@@ -943,16 +1159,30 @@ class ChildrenProxy:
     """Proxy returned by a :class:`Children` attribute."""
 
     def __init__(self, members: Sequence[ChildProxy]) -> None:
+        """
+        Args:
+            members: The proxies of the children, in declaration order.
+        """
         self._members = list(members)
         self._by_name = {m.name: m for m in self._members}
 
     def __iter__(self) -> Iterator[ChildProxy]:
+        """Iterate over every child, excluded ones included."""
         return iter(self._members)
 
     def __len__(self) -> int:
+        """Number of children, excluded ones included."""
         return len(self._members)
 
     def __getitem__(self, key: str | int) -> ChildProxy:
+        """A child by position, full name (``"HV::ch03"``) or short name (``"ch03"``).
+
+        Args:
+            key: Position, full name or short name.
+
+        Raises:
+            KeyError: no child has that name.
+        """
         if isinstance(key, int):
             return self._members[key]
         if key in self._by_name:
@@ -973,19 +1203,35 @@ class ChildrenProxy:
         return [m.name for m in self._members if m.excluded]
 
     def any(self, *states: str) -> bool:
-        """Whether a non-excluded member is in one of ``states``."""
+        """Whether a non-excluded member is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return any(m.is_(*states) for m in self.active)
 
     def all(self, *states: str) -> bool:
-        """Whether every non-excluded member is in one of ``states``."""
+        """Whether every non-excluded member is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return all(m.is_(*states) for m in self.active)
 
     def none(self, *states: str) -> bool:
-        """Whether no non-excluded member is in one of ``states``."""
+        """Whether no non-excluded member is in one of ``states``.
+
+        Args:
+            *states: State ids.
+        """
         return not self.any(*states)
 
     def count(self, *states: str) -> int:
-        """How many non-excluded members are in one of ``states``."""
+        """How many non-excluded members are in one of ``states``.
+
+        Args:
+            *states: State ids a member is counted in.
+        """
         return sum(1 for m in self.active if m.is_(*states))
 
     @property
@@ -999,6 +1245,11 @@ class ChildrenProxy:
         """Send ``event`` to every non-excluded member concurrently.
 
         Returns ``{name: new_state}``. Raises an ``ExceptionGroup`` with every failure.
+
+        Args:
+            event: Event name.
+            timeout: Seconds to wait for the owner side's reply. (per member)
+            **kwargs: Event arguments, passed to the callbacks.
         """
         members = self.active
         results = await asyncio.gather(
@@ -1013,6 +1264,7 @@ class ChildrenProxy:
         return {m.name: r for m, r in zip(members, results, strict=True)}  # type: ignore[misc]
 
     def __repr__(self) -> str:
+        """``<ChildrenProxy {name: state, ...}>``."""
         return f"<ChildrenProxy {self.states}>"
 
 
@@ -1020,6 +1272,12 @@ class MachineHandle(_CommandingProxy):
     """What ``Tree.get(name)`` returns: full read access plus commands as a user."""
 
     def __init__(self, remote: RemoteMachine, user: str, token: Callable[[], str | None]) -> None:
+        """
+        Args:
+            remote: The tracked view of the machine.
+            user: User name sent as the commands' sender.
+            token: Returns the user's owner token to attach to commands.
+        """
         super().__init__(remote, remote.name)
         self._user = user
         self._token_fn = token
@@ -1054,6 +1312,10 @@ class MachineHandle(_CommandingProxy):
         """Wait until the machine is in one of ``states``; returns the state.
 
         Raises ``TimeoutError`` otherwise.
+
+        Args:
+            *states: State ids.
+            timeout: Most seconds to wait.
         """
         if self.is_(*states):
             return self.state
@@ -1076,7 +1338,13 @@ class MachineHandle(_CommandingProxy):
         return self.state
 
     async def wait_param(self, name: str, test: Callable[[Any], bool], timeout: float = 5.0) -> Any:
-        """Wait until parameter ``name`` has quality ok and ``test(value)`` is true."""
+        """Wait until parameter ``name`` has quality ok and ``test(value)`` is true.
+
+        Args:
+            name: Parameter name.
+            test: Called with the value; the wait ends when it returns true.
+            timeout: Most seconds to wait.
+        """
         deadline = asyncio.get_running_loop().time() + timeout
         while True:
             pv = self.params[name]

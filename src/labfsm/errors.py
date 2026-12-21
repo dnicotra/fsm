@@ -55,6 +55,10 @@ class BusUnreachable(TransportClosed):
     ``initial_connect_timeout`` of :meth:`labfsm.Tree.connect`)."""
 
     def __init__(self, url: str) -> None:
+        """
+        Args:
+            url: The NATS server URL that could not be reached.
+        """
         super().__init__(f"cannot reach the NATS server at {url}")
         self.url = url
 
@@ -66,6 +70,12 @@ class PayloadTooLarge(TransportError, ValueError):
     """
 
     def __init__(self, size: int, limit: int, what: str = "message") -> None:
+        """
+        Args:
+            size: Size of the encoded message, in bytes.
+            limit: Largest size the bus accepts, in bytes.
+            what: What was too large, for the error message.
+        """
         super().__init__(
             f"{what} too large ({size / 2**20:.2f} MiB > {limit / 2**20:.2f} MiB): "
             "send bulk data out of band"
@@ -119,6 +129,11 @@ class RemoteError(DistError):
     """
 
     def __init__(self, error_type: str, error_msg: str) -> None:
+        """
+        Args:
+            error_type: Name of the remote exception class.
+            error_msg: ``str()`` of the remote exception.
+        """
         super().__init__(f"{error_type}: {error_msg}")
         self.error_type = error_type
         self.error_msg = error_msg

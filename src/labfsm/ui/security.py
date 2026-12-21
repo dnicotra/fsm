@@ -76,12 +76,27 @@ class OriginGuard:
         token: str | None = None,
         allowed_origins: Iterable[str] = (),
     ) -> None:
+        """
+        Args:
+            app: The ASGI app to protect.
+            loopback_only: Refuse requests whose ``Host`` is not a loopback name.
+            token: CSRF token required (header ``x-fsm-token``) on unsafe methods; ``None``: none
+                required.
+            allowed_origins: Origins accepted besides the request's own host.
+        """
         self.app = app
         self.loopback_only = loopback_only
         self.token = token
         self.allowed = {_netloc(o) for o in allowed_origins} - {""}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass the request on, or answer 403 if :meth:`refusal` gives a reason.
+
+        Args:
+            scope: ASGI scope.
+            receive: ASGI receive channel.
+            send: ASGI send channel.
+        """
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
@@ -116,7 +131,12 @@ class OriginGuard:
         await send({"type": "http.response.body", "body": body})
 
     def refusal(self, scope: Scope, headers: dict[str, str]) -> str | None:
-        """Why the request is refused, or ``None`` if it may proceed."""
+        """Why the request is refused, or ``None`` if it may proceed.
+
+        Args:
+            scope: ASGI scope.
+            headers: Request headers, lower-cased names.
+        """
         host = headers.get("host", "")
         if self.loopback_only and _hostname(host) not in LOOPBACK_NAMES:
             return "the local view only answers to 127.0.0.1 / localhost"

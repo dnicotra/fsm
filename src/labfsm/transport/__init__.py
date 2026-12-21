@@ -21,8 +21,11 @@ def make_transport(url: str, *, initial_connect_timeout: float | None = None) ->
     """Build a transport from a URL: ``nats://host:4222`` or ``memory://`` (a new private
     in-process bus).
 
-    ``initial_connect_timeout``: give up the first NATS connection after this many seconds
-    (:class:`~labfsm.errors.BusUnreachable`) instead of retrying until a server answers.
+    Args:
+        url: ``nats://``, ``tls://``, ``ws://``, ``wss://`` or ``memory://``.
+        initial_connect_timeout: Give up the first NATS connection after this many
+            seconds (:class:`~labfsm.errors.BusUnreachable`) instead of retrying until a
+            server answers (``None``: retry forever).
     """
     if url.startswith("memory://"):
         return MemoryBus().transport()
