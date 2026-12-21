@@ -17,7 +17,7 @@ flowchart TB
 
 | file | contents |
 |---|---|
-| `lab.py` | the machines and `MACHINES`, the list `fsm run` hosts |
+| `lab.py` | the machines and `MACHINES`, the list `labfsm run` hosts |
 | `lab_devices.py` | simulated instruments (`FakeInstrument` subclasses) and `open_instrument()` |
 | `drive.py` | a script driving a measurement, locally or over NATS |
 | `panels/overview.html` | the synoptic above, over `panels/setup.svg` |
@@ -27,16 +27,16 @@ flowchart TB
 ## Run it
 
 ```console
-$ fsm run examples/lab/lab.py --ui            # http://localhost:8080
+$ labfsm run examples/lab/lab.py --ui            # http://localhost:8080
 $ python examples/lab/drive.py                 # or drive it from a script
 ```
 
 Across three processes (start `nats-server -js` first):
 
 ```console
-$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
-$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
-$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
+$ labfsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
+$ labfsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
+$ labfsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
 $ python examples/lab/drive.py nats://127.0.0.1:4222
 ```
 
@@ -67,6 +67,6 @@ process.
 - In the UI, raise the PSU's `sim_load` to trip it: the measurement goes to `error`.
 - Kill the `TEMP` process while configured: the chiller goes DEAD, the measurement to
   `error`; restart it and **Recover**.
-- `fsm take LAB::Measurement --as you`, then try to switch the PSU off `--as someone-else`.
-- Exclude a channel (`fsm exclude LAB::Measurement HV::ch02`), trip it with its `sim_leak`:
+- `labfsm take LAB::Measurement --as you`, then try to switch the PSU off `--as someone-else`.
+- Exclude a channel (`labfsm exclude LAB::Measurement HV::ch02`), trip it with its `sim_leak`:
   the measurement no longer cares.

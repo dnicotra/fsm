@@ -10,7 +10,7 @@ import time
 import pytest
 from statemachine import State
 
-from fsm import (
+from labfsm import (
     CommandInterrupted,
     DistributedStateMachine,
     DomainRuntime,
@@ -23,7 +23,7 @@ from fsm import (
     interrupts,
     when,
 )
-from fsm.testing import TreeFactory
+from labfsm.testing import TreeFactory
 
 from .helpers import eventually
 
@@ -307,7 +307,7 @@ async def test_only_the_owner_can_interrupt(tree_factory: TreeFactory) -> None:
 @pytest.mark.nats
 async def test_interrupt_over_nats(nats_server: object) -> None:
     url = nats_server.url  # type: ignore[attr-defined]
-    from fsm.transport.nats import NatsTransport
+    from labfsm.transport.nats import NatsTransport
 
     runtime = DomainRuntime(NatsTransport(url), [Psu], hb_interval=0.1)
     await runtime.start()
@@ -329,7 +329,7 @@ async def test_interrupt_over_nats(nats_server: object) -> None:
 
 
 def test_worker_thread_runs_queued_calls_inside_a_wait() -> None:
-    from fsm.worker import WorkerThread
+    from labfsm.worker import WorkerThread
 
     worker = WorkerThread("test-worker")
     order: list[str] = []

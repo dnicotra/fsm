@@ -1,6 +1,6 @@
 # Reference
 
-- **[Command line](cli.md)** — every `fsm` command and option.
+- **[Command line](cli.md)** — every `labfsm` command and option.
 - **[Configuration](configuration.md)** — `deploy.yaml`, environment variables, machine
   files, defaults.
 - **[Python API](api.md)** — classes and functions, generated from the source.

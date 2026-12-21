@@ -2,7 +2,7 @@
 
 Enable the fixtures in a project's ``conftest.py``::
 
-    pytest_plugins = ["fsm.testing"]
+    pytest_plugins = ["labfsm.testing"]
 
 Fixtures:
 

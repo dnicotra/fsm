@@ -1,20 +1,20 @@
 # Testing
 
 Machines are easy to test because they don't need the network, the hardware or even a
-runtime. fsm gives you three levels:
+runtime. labfsm gives you three levels:
 
 | level | how | good for |
 |---|---|---|
 | plain object | `Heater()` — just python-statemachine | transitions, guards, callbacks |
 | local tree | `Tree.local(...)`, or the `tree` fixture | parameters, rules, relationships, failures |
-| distributed | `fsm run` processes + `Tree.connect` | deployment, the real bus |
+| distributed | `labfsm run` processes + `Tree.connect` | deployment, the real bus |
 
 ## Set up
 
-Enable fsm's pytest plugin in your `conftest.py`, and use `pytest-asyncio` in auto mode:
+Enable labfsm's pytest plugin in your `conftest.py`, and use `pytest-asyncio` in auto mode:
 
 ```python title="conftest.py"
-pytest_plugins = ["fsm.testing"]
+pytest_plugins = ["labfsm.testing"]
 ```
 
 ```toml title="pyproject.toml"
@@ -85,7 +85,7 @@ with pytest.raises(CommandInterrupted):
 ## Simulated instruments
 
 Give machines a simulator so they run without hardware — in tests, in demos, on a laptop.
-`fsm.sim.FakeInstrument` is a SCPI-flavoured base: `write("VOLT 5")` stores a register,
+`labfsm.sim.FakeInstrument` is a SCPI-flavoured base: `write("VOLT 5")` stores a register,
 `query("VOLT?")` reads it, every call blocks for `latency` seconds like a real driver, and
 `fail()` / `heal()` inject faults. Override `compute()` for derived values. From the example
 lab:
@@ -104,7 +104,7 @@ lab:
 
 The same tests can run against real processes on a real bus. This project's own test suite
 does it for the example lab: a fixture starts a `nats-server`, launches three
-`fsm run ... --domain ...` processes, and hands the tests a `Tree.connect` client. See
+`labfsm run ... --domain ...` processes, and hands the tests a `Tree.connect` client. See
 `tests/conftest.py` (`NatsLab`) and `tests/test_lab.py`; the tests are parametrised so each
 one runs both in-process and distributed.
 

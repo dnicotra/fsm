@@ -39,7 +39,7 @@ abort -> True
 ramp_up raised CommandInterrupted
 held in ramping at 300 V
 ramp_down -> off
-$ fsm run examples/ramp/hv_ramp.py --ui
+$ labfsm run examples/ramp/hv_ramp.py --ui
 $ pytest examples/ramp
 ```
 
@@ -93,7 +93,7 @@ Things to notice:
   to see why it matters. `ramp_down` still interrupts the ramp and the state turns `off` at
   once, but `on_enter_off()` (which zeroes the output) waits for the worker thread, which
   the ramp holds until its last step: the supply keeps climbing for a second and a half
-  while it says `off` (fsm logs a warning). The trip fires only once the ramp is over, at
+  while it says `off` (labfsm logs a warning). The trip fires only once the ramp is over, at
   1000 V, because the readings are stuck behind it too.
-- `fsm run examples/ramp/hv_ramp.py --ui`, then `fsm abort HV::supply` from another terminal
+- `labfsm run examples/ramp/hv_ramp.py --ui`, then `labfsm abort HV::supply` from another terminal
   during a ramp.

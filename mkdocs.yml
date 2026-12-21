@@ -1,4 +1,4 @@
-site_name: fsm
+site_name: labfsm
 site_description: >-
   Hierarchical, distributed state machines with their key parameters, in pure Python —
   for when Tango Controls or EPICS is too much.
@@ -7,7 +7,7 @@ repo_url: https://github.com/dnicotra/fsm
 repo_name: dnicotra/fsm
 edit_uri: edit/main/docs/
 docs_dir: docs
-copyright: fsm — built on python-statemachine
+copyright: labfsm — built on python-statemachine
 
 theme:
   name: material

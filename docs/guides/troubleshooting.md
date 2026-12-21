@@ -4,9 +4,9 @@
 
 Its domain's heartbeats stopped reaching the process you are looking from.
 
-- Is its `fsm run` process running? (`journalctl -u fsm`, or the terminal it runs in.)
-- Is it connected to the **same NATS server**? Compare `--bus` / `FSM_BUS` on both sides.
-- Is the name right? `fsm tree` lists everything announced on the bus; a typo in
+- Is its `labfsm run` process running? (`journalctl -u labfsm`, or the terminal it runs in.)
+- Is it connected to the **same NATS server**? Compare `--bus` / `LABFSM_BUS` on both sides.
+- Is the name right? `labfsm tree` lists everything announced on the bus; a typo in
   `Child("PSU::PowerSuply")` gives a child that is DEAD forever.
 - A network cut: the two sides see each other as DEAD until it heals.
 
@@ -29,7 +29,7 @@ arrived (another user, a rule). Commands are always validated by the machine its
 - Is the machine in one of the transition's **source states**?
 - Is the predicate **true**, or *unknown*? Rules do not fire on stale information: a related
   machine `UNKNOWN`, a parameter whose quality is `error` or `stale`. Check
-  `fsm get MACHINE` for the qualities.
+  `labfsm get MACHINE` for the qualities.
 - Is the related child **excluded**? Excluded children are ignored by rules (`is_()` is
   false for them).
 - Did a **guard** (`cond=`) on the same transition refuse it?
@@ -101,7 +101,7 @@ rule-fired transition, a setting write or a control action.
 
 ## `NotOwner`
 
-Someone else owns the machine or one of its ancestors: `fsm tree` shows owners. Ask them,
+Someone else owns the machine or one of its ancestors: `labfsm tree` shows owners. Ask them,
 wait for the lease to expire, or (as an expert, locally) force-take it. A coordinator gets
 `NotOwner` from a child that somebody else took directly.
 
@@ -114,7 +114,7 @@ data out of band — see [Parameters](parameters.md#large-values) and
 ## The UI shows the page but values never appear
 
 The browser's WebSocket to the runtime failed — the dot in the top-right corner turns red.
-Check that the page is served by a running `fsm run --ui` and that nothing (a proxy) blocks
+Check that the page is served by a running `labfsm run --ui` and that nothing (a proxy) blocks
 WebSockets.
 
 ## `403 forbidden: cross-site request`
@@ -135,11 +135,11 @@ another PC: `ssh -L 8081:127.0.0.1:8081 daq-pc`, then `http://localhost:8081/loc
 
 A post to the local view did not carry the token of its page: a page cached from before
 the process restarted (reload it), or a script posting to `/local/action` (use
-`fsm` commands or the Python API instead).
+`labfsm` commands or the Python API instead).
 
 ## "event loop lag" warnings
 
-With `--debug`, fsm warns when its event loop is blocked for more than 100 ms. Something
+With `--debug`, labfsm warns when its event loop is blocked for more than 100 ms. Something
 blocking runs on the loop: a blocking call inside an `async def` callback (wrap it in
 `await self.run_blocking(...)`), a slow guard, or very large parameter values.
 

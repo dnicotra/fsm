@@ -1,4 +1,4 @@
-/* fsm browser client.
+/* labfsm browser client.
  *
  * One WebSocket per page (to the bridge, never to the bus), reference-counted
  * subscriptions per machine, and the <sm-*> custom elements used by generated panels,

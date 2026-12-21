@@ -45,7 +45,7 @@ abort = running.to(error).when((chans.count("tripped") >= 3) & ~vacuum_bad)
 !!! danger "Use `| & ~`, never `or and not`"
 
     Python's `or`/`and`/`not` would try to turn the predicate into a single `True`/`False`
-    at class-definition time. fsm raises a `TypeError` if you try.
+    at class-definition time. labfsm raises a `TypeError` if you try.
 
 !!! warning "Parenthesise comparisons"
 
@@ -59,7 +59,7 @@ abort = running.to(error).when((chans.count("tripped") >= 3) & ~vacuum_bad)
 For anything the built-ins don't cover, wrap a function of the machine:
 
 ```python
-from fsm import predicate
+from labfsm import predicate
 
 temp_on_target = predicate(
     lambda m: abs(m.temp - m.setpoint) <= 0.3, "temp on target", uses=["temp"]
@@ -119,7 +119,7 @@ interrupted: [Long commands and interruption](commands.md).
 ## Stale information
 
 Distributed systems have moments when a machine's state is not known: right after start-up,
-after a reconnection, while a restarted process is being resynchronised. fsm makes this
+after a reconnection, while a restarted process is being resynchronised. labfsm makes this
 explicit:
 
 - a machine is `DEAD` when its process stopped answering (that's a fact, not a guess);
@@ -200,18 +200,18 @@ count. The [DAQ example](../examples/daq.md) is built this way.
 ## Rule loops
 
 Two rules can fight: `a.to(b).when(p)` and `b.to(a).when(p)` flip forever. After **32
-automatic transitions for one trigger**, fsm stops, logs a `RuleLoopError` (also shown in
+automatic transitions for one trigger**, labfsm stops, logs a `RuleLoopError` (also shown in
 the local expert view), leaves the machine in its last state, and **pauses its automatic
 transitions until the next command**. Fix the rules — usually with hysteresis or a missing
 `~`.
 
 ## Interlocks and safety
 
-fsm is the **operating layer** of a lab, not its protection. Rules are good for
+labfsm is the **operating layer** of a lab, not its protection. Rules are good for
 *operational* interlocks: don't start the run without vacuum, ramp down when the chiller
 stops, refuse a setting in the wrong state. They react within a few milliseconds of the
 information reaching the machine. But that information comes from software on a PC, and
-there are limits nothing in fsm can remove:
+there are limits nothing in labfsm can remove:
 
 - **a process that dies takes its rules with it**, and cannot act on its hardware. The
   others notice after three missed heartbeats (3 s by default);
@@ -221,10 +221,10 @@ there are limits nothing in fsm can remove:
 - **a normal stop** runs `fsm_shutdown()`; **a crash** runs nothing.
 
 So anything whose failure could hurt someone or break something expensive needs its own
-protection, independent of fsm: the supply's built-in current and voltage limits, the HV
+protection, independent of labfsm: the supply's built-in current and voltage limits, the HV
 module's trip, an interlock loop, a PLC, a watchdog relay that drops the output when the
-software stops talking to it. fsm's rules then make the lab convenient and add a second
-line of defence. For each hazard, ask: *what happens if fsm freezes for ten seconds at the
+software stops talking to it. labfsm's rules then make the lab convenient and add a second
+line of defence. For each hazard, ask: *what happens if labfsm freezes for ten seconds at the
 worst moment?* If the answer is not "nothing bad", that hazard needs hardware protection
 first.
 
@@ -239,7 +239,7 @@ Inside nested `State.Compound` bodies, transitions do not get the `.when()` meth
 function form, which works everywhere:
 
 ```python
-from fsm import when
+from labfsm import when
 
 overheat = when(heating.to(overheated), temperature.above(75))
 ```

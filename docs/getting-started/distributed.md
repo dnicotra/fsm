@@ -11,43 +11,43 @@ $ nats-server -js
 
 ## Two processes, two domains
 
-`fsm run FILE --domain D` hosts only the machines of domain `D`:
+`labfsm run FILE --domain D` hosts only the machines of domain `D`:
 
 ```console
-$ fsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain VAC
-fsm: hosting VAC::gauge on nats://127.0.0.1:4222
+$ labfsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain VAC
+labfsm: hosting VAC::gauge on nats://127.0.0.1:4222
 ```
 
 ```console
-$ fsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain HV --ui
-fsm: UI on http://0.0.0.0:8080/ (local view: http://127.0.0.1:8081/local)
-fsm: hosting HV::supply on nats://127.0.0.1:4222
+$ labfsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain HV --ui
+labfsm: UI on http://0.0.0.0:8080/ (local view: http://127.0.0.1:8081/local)
+labfsm: hosting HV::supply on nats://127.0.0.1:4222
 ```
 
 Set the bus once for the client commands, and look at the tree:
 
 ```console
-$ export FSM_BUS=nats://127.0.0.1:4222
-$ fsm tree
+$ export LABFSM_BUS=nats://127.0.0.1:4222
+$ labfsm tree
 HV::supply  off
 VAC::gauge  vented
-$ fsm send HV::supply ramp_up
+$ labfsm send HV::supply ramp_up
 error: TransitionNotAllowed: Can't Ramp up when in Off.
-$ fsm send VAC::gauge pump
+$ labfsm send VAC::gauge pump
 pumping
 ```
 
 Pumping down takes a few seconds in this simulation. Then:
 
 ```console
-$ fsm get VAC::gauge
+$ labfsm get VAC::gauge
 VAC::gauge  good
   events: vent
   automatic: lost
   pressure = 1e-07 mbar
-$ fsm send HV::supply ramp_up
+$ labfsm send HV::supply ramp_up
 ramping
-$ fsm tree
+$ labfsm tree
 HV::supply  on
 VAC::gauge  good
 ```
@@ -64,7 +64,7 @@ flowchart LR
         H["HV::supply"]
         UI(["web UI"])
     end
-    CLI(["fsm send / tree / watch"])
+    CLI(["labfsm send / tree / watch"])
     N(("NATS"))
     G <--> N
     H <--> N
@@ -74,20 +74,20 @@ flowchart LR
 
 ## What happens when a process dies
 
-Leave `fsm watch` running in a terminal, and press **Ctrl+C** in the gauge's terminal while
+Leave `labfsm watch` running in a terminal, and press **Ctrl+C** in the gauge's terminal while
 the HV is on:
 
 ```console
-$ fsm watch
+$ labfsm watch
 10:17:48 HV::supply tripped (on -> trip) by rule
 10:17:48 HV::supply.voltage = 0.0
 10:17:49 VAC::gauge DEAD
 ```
 
 Every runtime publishes a **heartbeat** per domain (every second by default). After three
-missed heartbeats, everybody — the HV supply, the UI, `fsm watch` — shows the gauge as
+missed heartbeats, everybody — the HV supply, the UI, `labfsm watch` — shows the gauge as
 `DEAD`, and its parameters as `stale`. Each process decides this on its own, which is why
-the HV (whose rule saw a vacuum that is no longer good) tripped a moment before `fsm watch`
+the HV (whose rule saw a vacuum that is no longer good) tripped a moment before `labfsm watch`
 printed the gauge as DEAD.
 
 Start the gauge again: it comes back in its initial state (`vented`), the others notice its
@@ -128,11 +128,11 @@ works:
         await hv.send("ramp_up")
     ```
 
-=== "Hosted by fsm run"
+=== "Hosted by labfsm run"
 
     ```console
-    $ fsm run vacuum_hv.py --bus nats://pc-a:4222 --domain VAC     # on pc-a
-    $ fsm run vacuum_hv.py --bus nats://pc-a:4222 --domain HV      # on pc-b
+    $ labfsm run vacuum_hv.py --bus nats://pc-a:4222 --domain VAC     # on pc-a
+    $ labfsm run vacuum_hv.py --bus nats://pc-a:4222 --domain HV      # on pc-b
     ```
 
 For real deployments — which PC hosts which domain, constructor arguments per machine,

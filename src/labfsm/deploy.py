@@ -1,4 +1,4 @@
-"""Loading machine modules and ``deploy.yaml`` files for ``fsm run``.
+"""Loading machine modules and ``deploy.yaml`` files for ``labfsm run``.
 
 A machine file either defines ``MACHINES = [...]`` (classes and ``instance(...)`` specs) or
 simply defines ``DistributedStateMachine`` subclasses with a ``domain=``; every such class

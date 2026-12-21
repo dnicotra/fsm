@@ -88,9 +88,9 @@ MACHINE_FILES = [
 
 @pytest.mark.parametrize("script", MACHINE_FILES)
 def test_example_loads_for_fsm_run(script: str) -> None:
-    """`fsm diagram` loads the file the way `fsm run` does."""
+    """`labfsm diagram` loads the file the way `labfsm run` does."""
     proc = subprocess.run(
-        [sys.executable, "-m", "fsm.cli", "diagram", str(ROOT / "examples" / script)],
+        [sys.executable, "-m", "labfsm.cli", "diagram", str(ROOT / "examples" / script)],
         cwd=ROOT,
         capture_output=True,
         text=True,

@@ -13,8 +13,8 @@ It shows the patterns you need for real hardware:
 Run it against the simulator, or a real supply:
 
     python examples/instrument/bench_psu.py
-    fsm run examples/instrument/bench_psu.py --ui
-    fsm run examples/instrument/bench_psu.py --config examples/instrument/deploy.yaml
+    labfsm run examples/instrument/bench_psu.py --ui
+    labfsm run examples/instrument/bench_psu.py --config examples/instrument/deploy.yaml
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from typing import Protocol
 
 from statemachine import State
 
-from fsm import DistributedStateMachine, Monitored, Setting, Tree
+from labfsm import DistributedStateMachine, Monitored, Setting, Tree
 
 
 class Port(Protocol):
@@ -80,7 +80,7 @@ def open_port(resource: str) -> Port:
     """``sim`` for the simulator, else a serial device such as ``/dev/ttyUSB0``."""
     if resource == "sim":
         return SIMULATOR
-    import serial  # pip install "fsm[visa]"
+    import serial  # pip install "labfsm[visa]"
 
     port: Port = serial.Serial(resource, baudrate=9600, timeout=1.0)
     return port

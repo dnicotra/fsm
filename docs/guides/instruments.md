@@ -16,7 +16,7 @@ class BenchPSU(DistributedStateMachine, domain="BENCH", name="psu"):
 ```
 
 Constructor arguments come from `instance(BenchPSU, port="/dev/ttyUSB0")` in Python or from
-[`deploy.yaml`](deployment.md#deployyaml) when you run it with `fsm run`:
+[`deploy.yaml`](deployment.md#deployyaml) when you run it with `labfsm run`:
 
 ```yaml
 --8<-- "examples/instrument/deploy.yaml"
@@ -27,7 +27,7 @@ also runs on a laptop and in tests.
 
 ## Blocking calls are fine — in the right places
 
-PyVISA, pyserial and most vendor libraries block. fsm runs these in **the machine's own
+PyVISA, pyserial and most vendor libraries block. labfsm runs these in **the machine's own
 worker thread**, never on the event loop:
 
 | your code | where it runs |

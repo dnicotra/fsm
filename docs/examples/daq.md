@@ -1,6 +1,6 @@
 # DAQ integration
 
-A separate data-acquisition process writes its data straight to disk; fsm controls it
+A separate data-acquisition process writes its data straight to disk; labfsm controls it
 through a small control socket, follows its health, numbers the runs and records the
 conditions in every file.
 [`examples/daq/`](https://github.com/dnicotra/fsm/tree/main/examples/daq)
@@ -13,7 +13,7 @@ conditions in every file.
 flowchart LR
     RC["RUN::control"] -- "configure / start(run, conditions) / stop" --> D["DAQ::digitizer"]
     RC -- "switch_on" --> B["BIAS::supply"]
-    D -- "JSON over TCP" --> S["daq_server.py<br/>(separate process, no fsm)"]
+    D -- "JSON over TCP" --> S["daq_server.py<br/>(separate process, no labfsm)"]
     S == "events" ==> F[("run_000001.dat<br/>header + data")]
 ```
 
@@ -50,7 +50,7 @@ By hand, with the UI:
 
 ```console
 $ python examples/daq/daq_server.py --port 7531 --out /tmp/runs &
-$ fsm run examples/daq/daq_machine.py --ui
+$ labfsm run examples/daq/daq_machine.py --ui
 ```
 
 ## The wrapper
@@ -67,7 +67,7 @@ $ fsm run examples/daq/daq_machine.py --ui
 
 ## The DAQ process
 
-It knows nothing about fsm — in real life this is your vendor's software or your own
+It knows nothing about labfsm — in real life this is your vendor's software or your own
 acquisition program.
 
 ??? example "examples/daq/daq_server.py"

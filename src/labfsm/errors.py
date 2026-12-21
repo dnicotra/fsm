@@ -1,4 +1,4 @@
-"""Exceptions raised by fsm.
+"""Exceptions raised by labfsm.
 
 Transition rejections keep the library's own type,
 :class:`statemachine.exceptions.TransitionNotAllowed`, so user code catches the same
@@ -30,7 +30,7 @@ __all__ = [
 
 
 class DistError(Exception):
-    """Base class for every fsm specific error."""
+    """Base class for every labfsm specific error."""
 
 
 class TransportError(DistError):

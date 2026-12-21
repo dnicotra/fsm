@@ -10,7 +10,7 @@ readings and evaluating its rules, so:
 Run it:
 
     python examples/ramp/hv_ramp.py               # a scripted session, in one process
-    fsm run examples/ramp/hv_ramp.py --ui         # press "ramp up", then "ramp down" or "abort"
+    labfsm run examples/ramp/hv_ramp.py --ui         # press "ramp up", then "ramp down" or "abort"
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import time
 
 from statemachine import State
 
-from fsm import (
+from labfsm import (
     CommandInterrupted,
     DistributedStateMachine,
     Monitored,

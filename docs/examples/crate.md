@@ -56,13 +56,13 @@ The last line shows the excluded `ch03` untouched: the crate no longer commands 
 MACHINES = [Crate, *[instance(Channel, name=f"ch{i:02d}", number=i) for i in range(16)]]
 ```
 
-`fsm run crate.py --domain HV` hosts the 16 channels, `--domain CRATE` the crate — on the
+`labfsm run crate.py --domain HV` hosts the 16 channels, `--domain CRATE` the crate — on the
 same PC or on two.
 
 ## Things to try
 
-- `fsm include CRATE::crate HV::ch03` after the run, and watch the crate become `partial`.
-- `fsm manual HV::ch00 on`, then `power_off`: `ch00` stays on, the crate sees it.
+- `labfsm include CRATE::crate HV::ch03` after the run, and watch the crate become `partial`.
+- `labfsm manual HV::ch00 on`, then `power_off`: `ch00` stays on, the crate sees it.
 - Send `power_off` while `power_on` is still switching the channels on: it interrupts
   `power_on` instead of waiting ([interruptible commands](../guides/commands.md)).
 - Replace the `asyncio.gather` with `await self.chans.send("switch_on")`, which raises an

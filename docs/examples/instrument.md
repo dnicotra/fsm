@@ -36,14 +36,14 @@ after a crash and a restart -> state on (resumed from OUTP?)
 stopped normally -> output off
 ```
 
-On real hardware (`pip install "fsm[visa]"`):
+On real hardware (`pip install "labfsm[visa]"`):
 
 ```yaml title="examples/instrument/deploy.yaml"
 --8<-- "examples/instrument/deploy.yaml"
 ```
 
 ```console
-$ fsm run examples/instrument/bench_psu.py --config examples/instrument/deploy.yaml --ui
+$ labfsm run examples/instrument/bench_psu.py --config examples/instrument/deploy.yaml --ui
 ```
 
 ## The driver

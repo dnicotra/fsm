@@ -9,11 +9,11 @@ Physically, machines run in processes on different PCs, all connected to one bus
 
 ```mermaid
 flowchart LR
-    subgraph PCA ["PC A: fsm run lab.py -d PSU -d TEMP"]
+    subgraph PCA ["PC A: labfsm run lab.py -d PSU -d TEMP"]
         PSU["PSU::PowerSupply"]
         CH["TEMP::Chiller"]
     end
-    subgraph PCB ["PC B: fsm run lab.py -d LAB -d DAQ --ui"]
+    subgraph PCB ["PC B: labfsm run lab.py -d LAB -d DAQ --ui"]
         M["LAB::Measurement"]
         DAQ["DAQ::Digitizer"]
         UI(["web UI"])
@@ -21,7 +21,7 @@ flowchart LR
     NATS(("NATS bus"))
     PCA <--> NATS
     PCB <--> NATS
-    CLI(["fsm CLI, scripts"]) <--> NATS
+    CLI(["labfsm CLI, scripts"]) <--> NATS
 ```
 
 Logically, they form a tree, wherever each one runs — commands go down, states come up:
@@ -34,7 +34,7 @@ flowchart TB
 
 - A **machine** is a `DistributedStateMachine`: a python-statemachine class that also has a
   domain, parameters and relationships.
-- A **runtime** (`fsm run`, or `Tree.local` in a script) hosts the machines of one or more
+- A **runtime** (`labfsm run`, or `Tree.local` in a script) hosts the machines of one or more
   **domains**. It polls their parameters, serves the commands sent to them, evaluates their
   rules, and publishes their state.
 - Runtimes talk over a **bus**: NATS between processes, or an in-memory bus inside one
@@ -52,7 +52,7 @@ class Gauge(DistributedStateMachine, domain="VAC", name="gauge"):     # VAC::gau
 instance(Channel, name="ch03", number=3)                              # HV::ch03
 ```
 
-The **domain** is the unit of deployment: `fsm run lab.py --domain PSU` hosts every machine
+The **domain** is the unit of deployment: `labfsm run lab.py --domain PSU` hosts every machine
 of domain `PSU` found in `lab.py`. Put machines that must run on the same PC (because they
 share an instrument bus, say) in the same domain. Each domain sends its own heartbeat.
 
@@ -142,10 +142,10 @@ refused with `NotOwner`; leases expire if their holder crashes. A parent can **e
 child, and a machine can be put in **manual** mode. See
 [Ownership and partitioning](guides/ownership.md).
 
-## What fsm deliberately does not do
+## What labfsm deliberately does not do
 
 - **Free-standing datapoints.** Every value belongs to a machine; ask "would this make
-  sense without a state machine?" — if yes, it does not belong in fsm.
+  sense without a state machine?" — if yes, it does not belong in labfsm.
 - **History.** Trends in the UI live in the browser; for long-term storage, export to
   [InfluxDB or Prometheus](guides/exporters.md).
 - **Alarms, authentication, high-rate data.** Use the tools made for them; for data, see

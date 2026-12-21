@@ -1,4 +1,4 @@
-# fsm
+# labfsm
 
 [![CI](https://github.com/dnicotra/fsm/actions/workflows/ci.yml/badge.svg)](https://github.com/dnicotra/fsm/actions/workflows/ci.yml)
 [![Docs](https://github.com/dnicotra/fsm/actions/workflows/docs.yml/badge.svg)](https://dnicotra.github.io/fsm/)
@@ -8,7 +8,7 @@
 **A lightweight, pure-Python way to run hierarchical, distributed state machines with their
 key parameters — for when Tango Controls or EPICS is too much.**
 
-`fsm` extends [python-statemachine](https://github.com/fgmacedo/python-statemachine)
+`labfsm` extends [python-statemachine](https://github.com/fgmacedo/python-statemachine)
 so that state machines can run in different processes or on different PCs and coordinate
 in the style of CERN's SMI++: commands go down, states go up, and "when" rules react to
 what the children are doing. Each instrument (power supply, chiller, digitizer...) gets its
@@ -17,7 +17,7 @@ UI gives an overview and local expert access.
 
 ```python
 from statemachine import State
-from fsm import Child, DistributedStateMachine, Monitored, Setting
+from labfsm import Child, DistributedStateMachine, Monitored, Setting
 
 class PowerSupply(DistributedStateMachine, domain="PSU"):
     off = State(initial=True); on = State(); fault = State()
@@ -68,9 +68,9 @@ Python 3.11 or later. From a clone of this repository:
 ```console
 $ python -m venv .venv && . .venv/bin/activate
 $ pip install -e ".[nats,ui]"
-$ fsm run examples/lab/lab.py --ui
-fsm: UI on http://0.0.0.0:8080/ (local view: http://127.0.0.1:8081/local)
-fsm: hosting LAB::Measurement, PSU::PowerSupply, TEMP::Chiller, ... on memory://
+$ labfsm run examples/lab/lab.py --ui
+labfsm: UI on http://0.0.0.0:8080/ (local view: http://127.0.0.1:8081/local)
+labfsm: hosting LAB::Measurement, PSU::PowerSupply, TEMP::Chiller, ... on memory://
 ```
 
 Open <http://localhost:8080/>: the example lab's synoptic. Press **Configure**, wait for the
@@ -80,23 +80,23 @@ Then split it across processes. Start a [nats-server](https://github.com/nats-io
 with JetStream (`nats-server -js`), and in three terminals:
 
 ```console
-$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
-$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
-$ fsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
+$ labfsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d PSU -d DAQ
+$ labfsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d TEMP
+$ labfsm run examples/lab/lab.py --bus nats://127.0.0.1:4222 -d HV -d LAB --ui
 ```
 
 and operate it from a fourth:
 
 ```console
-$ fsm tree
+$ labfsm tree
 LAB::Measurement  idle
 ├─ PSU::PowerSupply  off
 ├─ TEMP::Chiller  idle
 ...
-$ fsm send LAB::Measurement configure
+$ labfsm send LAB::Measurement configure
 ready
-$ fsm watch 'TEMP::*'
-$ fsm take LAB::Measurement --as alice
+$ labfsm watch 'TEMP::*'
+$ labfsm take LAB::Measurement --as alice
 ```
 
 Kill the `TEMP` process: the coordinator sees the chiller go `DEAD` within three heartbeats
@@ -105,7 +105,7 @@ and its `.when()` rule puts it in `error`. Restart it: everything resynchronises
 Or drive the tree from Python ([`examples/lab/drive.py`](examples/lab/drive.py)):
 
 ```python
-from fsm import Tree
+from labfsm import Tree
 
 async def main(bus=None):
     tree = Tree.connect(bus) if bus else Tree.local(*lab.MACHINES)   # same code either way

@@ -81,14 +81,14 @@ if TYPE_CHECKING:
 
 __all__ = ["DomainRuntime", "MachineHost", "ParameterChange"]
 
-log = logging.getLogger("fsm.runtime")
+log = logging.getLogger("labfsm.runtime")
 
 R = TypeVar("R")
 
 
 @dataclass(frozen=True)
 class ParameterChange:
-    """Passed to ``on_parameter_change`` callbacks (see :mod:`fsm.exporters`)."""
+    """Passed to ``on_parameter_change`` callbacks (see :mod:`labfsm.exporters`)."""
 
     machine: str
     param: str
@@ -315,7 +315,7 @@ class MachineHost:
     # -- helpers ------------------------------------------------------------------------
 
     def log(self, level: str, message: str) -> None:
-        """Log to ``fsm.runtime`` and to the local expert log."""
+        """Log to ``labfsm.runtime`` and to the local expert log."""
         self.local_log.append(LogRecord(time.time(), level, message))
         getattr(log, level if level != "warn" else "warning")("%s: %s", self.name, message)
 

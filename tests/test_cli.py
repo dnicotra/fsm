@@ -16,9 +16,9 @@ pytestmark = pytest.mark.nats
 def cli(
     server: NatsServer, *args: str, ok: bool = True, code: int | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``fsm ARGS --bus URL`` and check its exit status (0 if ``ok``,
+    """Run ``labfsm ARGS --bus URL`` and check its exit status (0 if ``ok``,
     1 for a refused operation, or ``code``)."""
-    cmd = [sys.executable, "-m", "fsm.cli", *args, "--bus", server.url]
+    cmd = [sys.executable, "-m", "labfsm.cli", *args, "--bus", server.url]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
     expected = code if code is not None else (0 if ok else 1)
     assert proc.returncode == expected, (args, proc.stdout, proc.stderr)

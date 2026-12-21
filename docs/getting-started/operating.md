@@ -5,7 +5,7 @@ command line, and how several people share a lab without stepping on each other.
 example lab:
 
 ```console
-$ fsm run examples/lab/lab.py --ui
+$ labfsm run examples/lab/lab.py --ui
 ```
 
 ## The web UI
@@ -47,29 +47,29 @@ How to change what the panels look like is in [Panels and synoptics](../guides/p
 Everything the UI can do, from a terminal or a script. Point it at the bus once:
 
 ```console
-$ export FSM_BUS=nats://127.0.0.1:4222
+$ export LABFSM_BUS=nats://127.0.0.1:4222
 ```
 
 | to... | run |
 |---|---|
-| see the whole tree | `fsm tree` |
-| see one machine, or one value | `fsm get PSU::PowerSupply`, `fsm get PSU::PowerSupply.current` |
-| send an event (with arguments) | `fsm send LAB::Measurement configure`, `fsm send DAQ::x start run=42` |
-| interrupt a running command | `fsm abort LAB::Measurement` |
-| change a setting | `fsm set PSU::PowerSupply.v_set 12` |
-| follow what happens | `fsm watch`, `fsm watch 'HV::*'` |
-| take, release a machine | `fsm take LAB::Measurement --as alice`, `fsm release ...` |
-| take a child out of its parent's control | `fsm exclude LAB::Measurement HV::ch01` |
-| stop a machine obeying its parent | `fsm manual HV::ch00 on` |
-| draw the machines | `fsm diagram examples/lab/lab.py -o lab.svg` |
+| see the whole tree | `labfsm tree` |
+| see one machine, or one value | `labfsm get PSU::PowerSupply`, `labfsm get PSU::PowerSupply.current` |
+| send an event (with arguments) | `labfsm send LAB::Measurement configure`, `labfsm send DAQ::x start run=42` |
+| interrupt a running command | `labfsm abort LAB::Measurement` |
+| change a setting | `labfsm set PSU::PowerSupply.v_set 12` |
+| follow what happens | `labfsm watch`, `labfsm watch 'HV::*'` |
+| take, release a machine | `labfsm take LAB::Measurement --as alice`, `labfsm release ...` |
+| take a child out of its parent's control | `labfsm exclude LAB::Measurement HV::ch01` |
+| stop a machine obeying its parent | `labfsm manual HV::ch00 on` |
+| draw the machines | `labfsm diagram examples/lab/lab.py -o lab.svg` |
 
 Refused operations exit with status 1 and say why — the same exception types Python code
 gets:
 
 ```console
-$ fsm set PSU::PowerSupply.v_set 99
+$ labfsm set PSU::PowerSupply.v_set 99
 error: SettingRejected: v_set: 99.0 is outside range [0, 30]
-$ fsm send LAB::Measurement recover
+$ labfsm send LAB::Measurement recover
 error: TransitionNotAllowed: Can't Recover when in Ready.
 ```
 
@@ -78,17 +78,17 @@ The [command-line reference](../reference/cli.md) lists every option.
 ## Sharing the lab: ownership
 
 When several people use one setup, you don't want someone else's script switching off your
-power supply mid-run. fsm borrows SMI++'s answer: **ownership**.
+power supply mid-run. labfsm borrows SMI++'s answer: **ownership**.
 
 ```console
-$ fsm take LAB::Measurement --as alice
+$ labfsm take LAB::Measurement --as alice
 LAB::Measurement owned by alice for 600 s
-$ fsm tree
+$ labfsm tree
 LAB::Measurement  ready  owner=alice
 ├─ PSU::PowerSupply  on  owner=alice
 ├─ TEMP::Chiller  stable  owner=alice
 ...
-$ fsm send PSU::PowerSupply switch_off --as bob
+$ labfsm send PSU::PowerSupply switch_off --as bob
 error: NotOwner: PSU::PowerSupply is owned by alice; bob may not send 'switch_off'
 ```
 
@@ -97,7 +97,7 @@ error: NotOwner: PSU::PowerSupply is owned by alice; bob may not send 'switch_of
   it acts on her behalf.
 - Anyone may command an **unowned** machine.
 - A lease taken from Python or the UI is renewed while that program runs, and expires by
-  itself if it crashes. One taken with `fsm take` lasts `--ttl` seconds (10 minutes by
+  itself if it crashes. One taken with `labfsm take` lasts `--ttl` seconds (10 minutes by
   default) unless released.
 
 ```python
@@ -121,7 +121,7 @@ The [ownership guide](../guides/ownership.md) covers the details.
 
 ## Where next
 
-You have seen the whole of fsm. From here:
+You have seen the whole of labfsm. From here:
 
 - [Concepts](../concepts.md) explains how it works underneath.
 - The [guides](../guides/index.md) go deeper: wrapping real instruments, rules, parameters,

@@ -1,7 +1,7 @@
-"""fsm's side of a separate DAQ: a thin machine wrapping the DAQ's control interface, and a
+"""labfsm's side of a separate DAQ: a thin machine wrapping the DAQ's control interface, and a
 run controller that hands down run numbers and a snapshot of the conditions.
 
-The bulk data never touches fsm: the DAQ process writes it to disk itself. fsm carries the
+The bulk data never touches labfsm: the DAQ process writes it to disk itself. labfsm carries the
 control (configure / start / stop), the health (state, rate, events) and a pointer to the
 data (the current file).
 
@@ -12,7 +12,7 @@ Run it (the script starts daq_server.py for you):
 or by hand, with a UI:
 
     python examples/daq/daq_server.py --port 7531 --out /tmp/runs &
-    fsm run examples/daq/daq_machine.py --ui
+    labfsm run examples/daq/daq_machine.py --ui
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from typing import Any
 
 from statemachine import State
 
-from fsm import Child, DistributedStateMachine, Monitored, Setting, Tree, instance
+from labfsm import Child, DistributedStateMachine, Monitored, Setting, Tree, instance
 
 
 class DaqClient:

@@ -8,8 +8,8 @@ from typing import Literal
 import pytest
 from statemachine import State
 
-from fsm import DistributedStateMachine, Monitored, Setting, SettingRejected
-from fsm.testing import FakeInstrument, TreeFactory
+from labfsm import DistributedStateMachine, Monitored, Setting, SettingRejected
+from labfsm.testing import FakeInstrument, TreeFactory
 
 from .helpers import eventually
 

@@ -32,7 +32,7 @@ __all__ = [
     "RuleEngine",
 ]
 
-log = logging.getLogger("fsm.rules")
+log = logging.getLogger("labfsm.rules")
 
 MAX_AUTOMATIC_TRANSITIONS = 32
 """Loop guard: automatic transitions allowed per external trigger."""

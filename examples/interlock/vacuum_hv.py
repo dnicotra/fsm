@@ -4,12 +4,12 @@ good, and trips by itself when the vacuum is lost — or when the gauge's proces
 Run it:
 
     python examples/interlock/vacuum_hv.py
-    fsm run examples/interlock/vacuum_hv.py --ui
+    labfsm run examples/interlock/vacuum_hv.py --ui
 
 or across two processes (start `nats-server -js` first):
 
-    fsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 -d VAC
-    fsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 -d HV
+    labfsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 -d VAC
+    labfsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 -d HV
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import time
 
 from statemachine import State
 
-from fsm import (
+from labfsm import (
     DistributedStateMachine,
     Monitored,
     Peer,

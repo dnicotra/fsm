@@ -1,6 +1,6 @@
 """Exporting parameter values to external systems.
 
-fsm stores nothing: a runtime calls ``on_parameter_change`` callbacks for
+labfsm stores nothing: a runtime calls ``on_parameter_change`` callbacks for
 every published parameter change of the machines it hosts (and ``on_state_change`` for
 transitions), and exporters forward them. Two examples ship here, without extra
 dependencies:
@@ -17,7 +17,7 @@ Usage::
                                    token="...").attach(runtime)
     await PrometheusExporter(port=9108).attach(runtime)
 
-or from the command line: ``fsm run lab.py --prometheus 9108``.
+or from the command line: ``labfsm run lab.py --prometheus 9108``.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 __all__ = ["InfluxLineExporter", "PrometheusExporter", "influx_line", "on_parameter_change"]
 
-log = logging.getLogger("fsm.exporters")
+log = logging.getLogger("labfsm.exporters")
 
 
 def on_parameter_change(runtime: DomainRuntime, callback: Callable[[ParameterChange], Any]) -> None:

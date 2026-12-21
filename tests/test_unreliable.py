@@ -7,11 +7,11 @@ from typing import Any
 
 from statemachine import State
 
-from fsm import Child, DistributedStateMachine, Monitored
-from fsm.machine import binding
-from fsm.messages import ParamValue
-from fsm.proxies import UNKNOWN, ChildProxy
-from fsm.testing import TreeFactory
+from labfsm import Child, DistributedStateMachine, Monitored
+from labfsm.machine import binding
+from labfsm.messages import ParamValue
+from labfsm.proxies import UNKNOWN, ChildProxy
+from labfsm.testing import TreeFactory
 
 from .helpers import eventually
 

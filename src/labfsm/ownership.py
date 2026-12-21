@@ -6,7 +6,7 @@
   lease, else its (non-excluding) parent's effective owner, recursively. Parent links are
   stored as ``parent.<domain>.<name>`` by the parent's runtime.
 * Commands and Setting writes from anyone but the effective owner are rejected with
-  :class:`~fsm.errors.NotOwner`, unless the machine is unowned.
+  :class:`~labfsm.errors.NotOwner`, unless the machine is unowned.
 * A parent may *exclude* a child: the child then leaves the parent's ownership tree, is
   ignored by the parent's rules and ``Children`` aggregates, and gets no commands from it.
 
@@ -28,7 +28,7 @@ from .transport.base import KeyExists, Subscription, Transport
 
 __all__ = ["LeaseHolder", "Ownership", "lease_key", "parent_key"]
 
-log = logging.getLogger("fsm.ownership")
+log = logging.getLogger("labfsm.ownership")
 
 
 def lease_key(machine: str) -> str:

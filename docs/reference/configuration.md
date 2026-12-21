@@ -2,7 +2,7 @@
 
 ## Machine files
 
-`fsm run FILE` imports `FILE` (its directory is put on `sys.path`, so it can import its
+`labfsm run FILE` imports `FILE` (its directory is put on `sys.path`, so it can import its
 neighbours) and hosts:
 
 - the `MACHINES` list if the file defines one — classes and `instance(...)` specs:
@@ -39,17 +39,17 @@ machines:                      # per machine instance, by full name
 |---|---|
 | `bus` | bus URL, if `--bus` is not given |
 | `hb_interval` | heartbeat period, if `--hb-interval` is not given |
-| `domains` | `domain: hostname`. Without `--domain`, `fsm run` hosts the domains mapped to the PC it runs on (matched against the host name, the fully qualified name, and `localhost`). |
+| `domains` | `domain: hostname`. Without `--domain`, `labfsm run` hosts the domains mapped to the PC it runs on (matched against the host name, the fully qualified name, and `localhost`). |
 | `machines` | keyword arguments for the constructors, by full machine name. They are merged into those of `MACHINES`. With a `class` key, a new instance of that class (from `FILE`) is created. |
 
-Pass it with `fsm run FILE --config deploy.yaml`. Command-line options win over the file.
+Pass it with `labfsm run FILE --config deploy.yaml`. Command-line options win over the file.
 
 ## Environment variables
 
 | variable | used by | |
 |---|---|---|
-| `FSM_BUS` | `fsm run`, client commands | bus URL |
-| `FSM_USER` | client commands | the user to act as |
+| `LABFSM_BUS` | `labfsm run`, client commands | bus URL |
+| `LABFSM_USER` | client commands | the user to act as |
 | `NATS_SERVER_BIN` | the test suite | path of a `nats-server` binary |
 | `FSM_CHAOS_SECONDS`, `FSM_CHAOS_SEED` | the chaos test | duration and random seed |
 
@@ -58,8 +58,8 @@ Pass it with `fsm run FILE --config deploy.yaml`. Command-line options win over 
 | setting | default | where to change it |
 |---|---|---|
 | heartbeat period | 1 s (DEAD after 3 s) | `--hb-interval`, `Tree.local(hb_interval=)`, `DomainRuntime(hb_interval=)` |
-| command timeout | 5 s | `send(..., timeout=)`, `fsm send --timeout` |
-| ownership lease | 10 s, renewed every ~3 s | `Tree(lease_ttl=)`; `fsm take --ttl` (600 s, not renewed) |
+| command timeout | 5 s | `send(..., timeout=)`, `labfsm send --timeout` |
+| ownership lease | 10 s, renewed every ~3 s | `Tree(lease_ttl=)`; `labfsm take --ttl` (600 s, not renewed) |
 | maximum message size | 1 MiB (NATS default) | the NATS server's `max_payload`; `Tree.local(max_payload=)` |
 | rule loop guard | 32 automatic transitions per trigger | — |
 | large-value threshold | 64 KB | — |

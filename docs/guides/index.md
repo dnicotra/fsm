@@ -32,7 +32,7 @@ Task-oriented pages, each about one topic in depth.
 
 -   **[Integrating a DAQ](daq.md)**
 
-    Keep bulk data out of fsm; wrap your acquisition software instead.
+    Keep bulk data out of labfsm; wrap your acquisition software instead.
 
 -   **[Testing](testing.md)**
 

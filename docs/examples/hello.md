@@ -29,7 +29,7 @@ rejected: target: 90.0 is outside range [20, 70]
 simulating a stuck relay...
 state: overheated at 88.9 °C
 reset -> off
-$ fsm run examples/hello/heater.py --ui
+$ labfsm run examples/hello/heater.py --ui
 $ pytest examples/hello
 ```
 

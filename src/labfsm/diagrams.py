@@ -1,4 +1,4 @@
-"""Diagrams of machines and of the domain tree (``fsm diagram``).
+"""Diagrams of machines and of the domain tree (``labfsm diagram``).
 
 Per-machine diagrams come from python-statemachine itself: Mermaid always, Graphviz
 DOT/SVG when ``pydot`` and the ``dot`` binary are installed (extra ``[diagrams]``). Without

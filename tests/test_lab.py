@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from fsm import MachineDead, SettingRejected, TransitionNotAllowed
+from labfsm import MachineDead, SettingRejected, TransitionNotAllowed
 
 from .conftest import LabEnv
 from .helpers import eventually

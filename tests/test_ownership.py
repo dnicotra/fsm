@@ -7,7 +7,7 @@ import asyncio
 import pytest
 from statemachine import State
 
-from fsm import (
+from labfsm import (
     Child,
     Children,
     DistributedStateMachine,
@@ -17,7 +17,7 @@ from fsm import (
     Tree,
     instance,
 )
-from fsm.testing import TreeFactory
+from labfsm.testing import TreeFactory
 
 from .helpers import eventually
 
