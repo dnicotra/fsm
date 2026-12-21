@@ -9,6 +9,7 @@ description = "Hierarchical, distributed state machines built on python-statemac
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "python-statemachine>=3.0,<4",
     "msgpack>=1.0",

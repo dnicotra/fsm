@@ -7,7 +7,7 @@ repo_url: https://github.com/dnicotra/labfsm
 repo_name: dnicotra/labfsm
 edit_uri: edit/main/docs/
 docs_dir: docs
-copyright: labfsm — built on python-statemachine
+copyright: Copyright &copy; 2026 Davide Nicotra — MIT License — built on python-statemachine
 
 validation:              # with --strict (as in docs.yml), broken anchors fail the build
   anchors: warn

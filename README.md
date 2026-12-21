@@ -189,3 +189,9 @@ $ uv run ruff check src tests examples && uv run mypy
 Tests that need NATS look for `nats-server` on `PATH` (or in `NATS_SERVER_BIN`) and skip
 themselves without it. More in the
 [testing guide](https://dnicotra.github.io/labfsm/guides/testing/#this-projects-own-tests).
+
+## License
+
+labfsm is free and open-source software under the [MIT License](https://github.com/dnicotra/labfsm/blob/main/LICENSE): you may use,
+change and redistribute it, also in closed-source software, as long as you keep the
+copyright notice. The web UI ships [htmx](https://htmx.org/) 2.0.4 (Zero-Clause BSD).

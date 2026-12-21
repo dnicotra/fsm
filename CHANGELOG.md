@@ -18,6 +18,7 @@ for code written against an earlier commit.
 
 ### Added
 
+- **License**: labfsm is released under the MIT License (`LICENSE`).
 - **Interruptible commands** (decision D17). A long command no longer freezes its machine:
   state publication stays current, rules are evaluated while its callbacks run, and an
   automatic transition that becomes enabled interrupts it (opt out with
