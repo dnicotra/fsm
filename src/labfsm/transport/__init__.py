@@ -17,9 +17,13 @@ __all__ = [
 ]
 
 
-def make_transport(url: str) -> Transport:
+def make_transport(url: str, *, initial_connect_timeout: float | None = None) -> Transport:
     """Build a transport from a URL: ``nats://host:4222`` or ``memory://`` (a new private
-    in-process bus)."""
+    in-process bus).
+
+    ``initial_connect_timeout``: give up the first NATS connection after this many seconds
+    (:class:`~labfsm.errors.BusUnreachable`) instead of retrying until a server answers.
+    """
     if url.startswith("memory://"):
         return MemoryBus().transport()
     if url.startswith(("nats://", "tls://", "ws://", "wss://")):
@@ -29,5 +33,5 @@ def make_transport(url: str) -> Transport:
             raise ImportError(
                 "the NATS transport needs the 'nats' extra: pip install labfsm[nats]"
             ) from err
-        return NatsTransport(url)
+        return NatsTransport(url, initial_connect_timeout=initial_connect_timeout)
     raise ValueError(f"unsupported bus URL {url!r} (use nats://host:port or memory://)")

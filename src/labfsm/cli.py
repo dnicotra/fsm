@@ -45,7 +45,10 @@ def _setup_logging(level: str) -> None:
 
 @app.command()
 def run(
-    file: Annotated[Path, typer.Argument(help="Python file defining the machines.")],
+    file: Annotated[
+        Path,
+        typer.Argument(help="Python file defining the machines.", exists=True, dir_okay=False),
+    ],
     domain: Annotated[
         list[str] | None, typer.Option("--domain", "-d", help="Domain to host (repeatable).")
     ] = None,
@@ -81,7 +84,10 @@ def run(
     panels: Annotated[
         Path | None, typer.Option("--panels", help="Directory of HTML panels.")
     ] = None,
-    config: Annotated[Path | None, typer.Option("--config", help="deploy.yaml")] = None,
+    config: Annotated[
+        Path | None,
+        typer.Option("--config", help="deploy.yaml", exists=True, dir_okay=False),
+    ] = None,
     hb_interval: Annotated[
         float | None, typer.Option("--hb-interval", help="Heartbeat period in seconds.")
     ] = None,
@@ -95,7 +101,10 @@ def run(
     _setup_logging("DEBUG" if debug else log_level)
     cfg = load_config(config)
     module = load_module(file)
-    specs = select_specs(apply_config(machine_specs(module), cfg, module), domain, cfg)
+    try:
+        specs = select_specs(apply_config(machine_specs(module), cfg, module), domain, cfg)
+    except ValueError as err:  # a --domain (or a deploy.yaml domain) with no machine
+        raise typer.BadParameter(str(err)) from err
     if not specs:
         raise typer.BadParameter("nothing to host")
     url = bus or cfg.bus or "memory://"
@@ -217,13 +226,17 @@ def _split_param(target: str) -> tuple[str, str | None]:
     return f"{domain}::{name}", param or None
 
 
+CONNECT_TIMEOUT = 5.0
+"""Seconds a client command keeps trying to reach the server before it gives up."""
+
+
 def _client(bus: str, user: str | None, fn: Any) -> Any:
     """Run ``await fn(tree)`` against a connected client tree; errors exit with code 1."""
-    from .errors import DistError
+    from .errors import BusUnreachable, DistError
     from .tree import Tree
 
     async def go() -> Any:
-        tree = Tree.connect(bus, user=user)
+        tree = Tree.connect(bus, user=user, initial_connect_timeout=CONNECT_TIMEOUT)
         try:
             await tree.start()
             return await fn(tree)
@@ -233,6 +246,9 @@ def _client(bus: str, user: str | None, fn: Any) -> Any:
     _setup_logging("WARNING")
     try:
         return asyncio.run(go())
+    except BusUnreachable as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(1) from err
     except (DistError, TimeoutError, ExceptionGroup) as err:
         typer.echo(f"error: {type(err).__name__}: {err}", err=True)
         raise typer.Exit(1) from err
@@ -584,7 +600,10 @@ def manual(
 
 @app.command()
 def diagram(
-    file: Annotated[Path, typer.Argument(help="Python file defining the machines.")],
+    file: Annotated[
+        Path,
+        typer.Argument(help="Python file defining the machines.", exists=True, dir_okay=False),
+    ],
     output: Annotated[
         Path | None,
         typer.Option(

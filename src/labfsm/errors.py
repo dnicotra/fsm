@@ -10,6 +10,7 @@ from __future__ import annotations
 from statemachine.exceptions import TransitionNotAllowed
 
 __all__ = [
+    "BusUnreachable",
     "CommandInterrupted",
     "CommandRejected",
     "CommandTimeout",
@@ -47,6 +48,15 @@ class NoResponders(TransportError):
 
 class TransportClosed(TransportError):
     """The transport is closed or disconnected."""
+
+
+class BusUnreachable(TransportClosed):
+    """The first connection to the bus could not be made in time (see the
+    ``initial_connect_timeout`` of :meth:`labfsm.Tree.connect`)."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(f"cannot reach the NATS server at {url}")
+        self.url = url
 
 
 class PayloadTooLarge(TransportError, ValueError):

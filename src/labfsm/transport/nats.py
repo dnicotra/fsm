@@ -18,13 +18,13 @@ import time
 from typing import Any
 
 import msgpack
-import nats
 import nats.errors as nerr
 import nats.js.errors as jerr
 from nats.aio.client import Client
 from nats.aio.msg import Msg
 
 from ..errors import (
+    BusUnreachable,
     NoResponders,
     PayloadTooLarge,
     TransportClosed,
@@ -159,7 +159,14 @@ class _NatsWatch(Subscription):
 
 
 class NatsTransport(Transport):
-    """Transport over a NATS server (``nats://host:4222``)."""
+    """Transport over a NATS server (``nats://host:4222``).
+
+    Once connected, the transport reconnects forever after a server outage. The first
+    connection also retries forever unless ``initial_connect_timeout`` is given: then
+    :meth:`connect` raises :class:`~labfsm.errors.BusUnreachable` when no connection is
+    made within that many seconds (what one-shot clients such as the CLI want; runtimes
+    keep the default and wait for the server). ``connect_timeout`` bounds each attempt.
+    """
 
     def __init__(
         self,
@@ -169,12 +176,14 @@ class NatsTransport(Transport):
         name: str | None = None,
         reconnect_wait: float = 0.5,
         connect_timeout: float = 2.0,
+        initial_connect_timeout: float | None = None,
     ) -> None:
         self.url = url
         self.bucket = bucket
         self.name = name
         self.reconnect_wait = reconnect_wait
         self.connect_timeout = connect_timeout
+        self.initial_connect_timeout = initial_connect_timeout
         self._nc: Client | None = None
         self._kv_obj: Any = None
         self._kv_lock = asyncio.Lock()
@@ -190,22 +199,29 @@ class NatsTransport(Transport):
             return
         if self._closed:
             raise TransportClosed("transport closed")
+        nc = Client()
+        options: dict[str, Any] = {  # nats-py annotates the times as int; floats work
+            "name": self.name or "labfsm",
+            "allow_reconnect": True,
+            "max_reconnect_attempts": -1,
+            "reconnect_time_wait": self.reconnect_wait,
+            "connect_timeout": self.connect_timeout,
+            "ping_interval": 2,
+            "max_outstanding_pings": 2,
+            "disconnected_cb": self._on_disconnected,
+            "reconnected_cb": self._on_reconnected,
+            "error_cb": self._on_error,
+        }
         try:
-            self._nc = await nats.connect(
-                self.url,
-                name=self.name or "labfsm",
-                allow_reconnect=True,
-                max_reconnect_attempts=-1,
-                reconnect_time_wait=self.reconnect_wait,
-                connect_timeout=self.connect_timeout,
-                ping_interval=2,
-                max_outstanding_pings=2,
-                disconnected_cb=self._on_disconnected,
-                reconnected_cb=self._on_reconnected,
-                error_cb=self._on_error,
-            )
+            async with asyncio.timeout(self.initial_connect_timeout):
+                await nc.connect(self.url, **options)
+        except TimeoutError as err:
+            with contextlib.suppress(Exception):
+                await nc.close()
+            raise BusUnreachable(self.url) from err
         except Exception as err:
             raise TransportClosed(f"cannot connect to {self.url}: {err}") from err
+        self._nc = nc
 
     async def close(self) -> None:
         if self._closed:
@@ -241,7 +257,7 @@ class NatsTransport(Transport):
         task.add_done_callback(self._tasks.discard)
 
     async def _on_disconnected(self) -> None:
-        if self._closed:
+        if self._closed or self._nc is None:  # closed, or a first connection given up
             return
         log.warning("disconnected from %s", self.url)
         for listener in list(self._listeners):

@@ -10,15 +10,26 @@
   PC. The names are compared with the output of `hostname`, the fully qualified name, and
   `localhost`. Fix the mapping, or pass `--domain`.
 
-A `--domain` that no machine of the file belongs to fails with `no machine in domain(s)`.
+A `--domain` that no machine of the file belongs to is a usage error (exit status 2):
+`Invalid value: no machine in domain(s) ['NOPE']`. The same error names a domain that
+`deploy.yaml` maps to this PC but that no machine of the file belongs to.
+A `FILE` or `--config` that does not exist is a usage error too: `Invalid value for
+'file': file 'nope.py' does not exist.`
 
-## A `labfsm` command hangs
+## A `labfsm` command hangs, or "cannot reach the NATS server"
 
-Client commands (`tree`, `send`, `get`...) wait until they reach the NATS server at
-`--bus` / `LABFSM_BUS` (default `nats://127.0.0.1:4222`). If they print nothing, no server
-answers there: start `nats-server -js`, or point `LABFSM_BUS` at the right one. They do
-not see machines hosted with `labfsm run` without `--bus`: those run on an in-memory bus,
-inside that process only.
+Client commands (`tree`, `send`, `get`, `watch`...) need the NATS server at `--bus` /
+`LABFSM_BUS` (default `nats://127.0.0.1:4222`). If none answers there within 5 seconds,
+they give up with `error: cannot reach the NATS server at URL` and exit status 1: start
+`nats-server -js`, or point `LABFSM_BUS` at the right one. Client commands do not see
+machines hosted with `labfsm run` without `--bus`: those run on an in-memory bus, inside
+that process only.
+
+`labfsm run --bus URL` does not give up: until the server answers it prints nothing (not
+even `labfsm: hosting ...`) and keeps trying, and once connected it reconnects by itself
+after an outage. A script using `Tree.connect(url)` also waits for the server, unless it
+passes `initial_connect_timeout=` (seconds; then `start()` raises
+`labfsm.errors.BusUnreachable`).
 
 ## A machine shows `DEAD`
 

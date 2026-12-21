@@ -108,6 +108,16 @@ for code written against an earlier commit.
   required positional argument: 'self'". They run again, as decision D7 says: not
   offloaded to the worker thread (sync ones run on the event loop).
 - The `name=` class keyword never worked (it clashed with the metaclass's own parameter).
+- Client commands (`labfsm tree`, `send`, `get`, `watch`...) hung forever, printing
+  nothing, when no NATS server answered at `--bus` / `LABFSM_BUS`. They now give up after
+  5 seconds with `error: cannot reach the NATS server at URL` and exit status 1. Behind
+  this, `Tree.connect()`, `make_transport()` and `NatsTransport` take
+  `initial_connect_timeout` (the first connection then raises the new
+  `labfsm.errors.BusUnreachable`); runtimes keep waiting for their server, and a connected
+  transport still reconnects forever.
+- `labfsm run FILE -d NOPE` printed a traceback; a domain with no machine is now a usage
+  error (exit status 2), like `nothing to host`. So is a `FILE` or `--config` file that
+  does not exist (`labfsm run`, `labfsm diagram`), which also printed a traceback.
 
 ### Security
 
