@@ -1,6 +1,6 @@
 # 1. Your first machine
 
-We'll wrap one instrument, a heater, as an labfsm machine. It has three states, a temperature
+We'll wrap one instrument, a heater, as a labfsm machine. It has three states, a temperature
 we read, a target we set, and a protective rule. The complete file is
 [`examples/hello/heater.py`](https://github.com/dnicotra/labfsm/blob/main/examples/hello/heater.py).
 
@@ -105,7 +105,7 @@ another PC. Through it you can:
 - wait for things with `await heater.wait_for("overheated")` and
   `await heater.wait_param("temperature", lambda v: v > 50)`.
 
-## Try it in the browser and on the command line
+## Host it, with the web UI
 
 `labfsm run` hosts every machine a file defines (here `MACHINES = [Heater]`):
 

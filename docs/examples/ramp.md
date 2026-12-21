@@ -44,7 +44,7 @@ $ pytest examples/ramp
 ```
 
 (The runtime also logs each interruption, for example
-`HV::supply: event 'ramp_up' interrupted by rule 'trip' (current.above(100)) in state ramping`.)
+`HV::supply: event 'ramp_up' interrupted by rule 'trip' ((current.above(100) | current.unreliable())) in state ramping`.)
 
 In the UI, press **ramp up**, then **ramp down** (in red: it interrupts) or **abort** while
 the voltage climbs. Set `sim_spark_at` to 600 first to see the trip.

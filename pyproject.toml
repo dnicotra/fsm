@@ -17,6 +17,13 @@ dependencies = [
     "pyyaml>=6",
 ]
 
+[project.urls]
+Homepage = "https://dnicotra.github.io/labfsm/"
+Documentation = "https://dnicotra.github.io/labfsm/"
+Repository = "https://github.com/dnicotra/labfsm"
+Issues = "https://github.com/dnicotra/labfsm/issues"
+Changelog = "https://dnicotra.github.io/labfsm/changelog/"
+
 [project.optional-dependencies]
 nats = ["nats-py>=2.7"]
 ui = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "websockets>=12", "python-multipart>=0.0.9"]

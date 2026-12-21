@@ -282,21 +282,7 @@ Start the long command as a task, act while it runs, then check both sides:
 
 Trigger faults through the simulated hardware, as the
 [example's tests](https://github.com/dnicotra/labfsm/blob/main/examples/ramp/test_hv_ramp.py)
-do. A `Setting` write is a command: it waits in line behind the command you are testing.
-
-## Upgrading from earlier versions
-
-Machines written before interruptible commands keep working, with these differences:
-
-- **Rules now interrupt commands.** A rule enabled while a command's callback runs no
-  longer waits for the callback to finish. If a rule completes the command's work and the
-  callback still has something to do after it is enabled, add `interrupt=False` to it.
-- **Rules joined with `|` now all fire.** `a.to(x).when(p) | b.to(x).when(q)` used to
-  register no rule at all, silently. Check your definitions: rules that never fired before
-  will fire now.
-- **The published state is current during a command.** Before, a machine was shown in its
-  old state until a command's callbacks had all run.
-- **Peers running different versions.** An older runtime answers `abort` with "unknown
-  control action". Messages are otherwise compatible both ways.
+do. A `Setting` write is a command: it waits in line behind the command you are testing,
+unless the setting is [`immediate`](parameters.md#adjusting-a-setting-while-a-command-runs).
 
 The reasoning behind these choices is in [decision D17](../notes/decisions.md#d17-commands-are-interruptible).

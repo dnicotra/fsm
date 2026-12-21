@@ -99,6 +99,8 @@ from labfsm import (
 
 ::: labfsm.ParameterChange
 
+::: labfsm.transport.make_transport
+
 ## Errors
 
 ::: labfsm.errors

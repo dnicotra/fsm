@@ -1,5 +1,25 @@
 # Troubleshooting
 
+## `labfsm run` says "nothing to host"
+
+`labfsm run FILE` found no machine to host:
+
+- `FILE` has no `MACHINES` list and defines no `DistributedStateMachine` subclass with a
+  `domain` (classes imported from another file don't count: list them in `MACHINES`);
+- or, with a `deploy.yaml` and no `--domain`, its `domains` section maps no domain to this
+  PC. The names are compared with the output of `hostname`, the fully qualified name, and
+  `localhost`. Fix the mapping, or pass `--domain`.
+
+A `--domain` that no machine of the file belongs to fails with `no machine in domain(s)`.
+
+## A `labfsm` command hangs
+
+Client commands (`tree`, `send`, `get`...) wait until they reach the NATS server at
+`--bus` / `LABFSM_BUS` (default `nats://127.0.0.1:4222`). If they print nothing, no server
+answers there: start `nats-server -js`, or point `LABFSM_BUS` at the right one. They do
+not see machines hosted with `labfsm run` without `--bus`: those run on an in-memory bus,
+inside that process only.
+
 ## A machine shows `DEAD`
 
 Its domain's heartbeats stopped reaching the process you are looking from.
