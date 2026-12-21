@@ -360,6 +360,15 @@ async def deterministic_phase(observer, groups, rule_errors, violations, converg
         await lab.wait_for("error", timeout=3 * HB + 2)
     except TimeoutError:
         violations.append("to_error did not fire when the chiller died")
+    else:
+        # Invariant 3 counts the transitions published with sender "rule": if this one
+        # is not counted, the invariant checks nothing.
+        for _ in range(50):
+            if len(rule_errors) > before:
+                break
+            await asyncio.sleep(0.02)
+        else:
+            violations.append("to_error fired but was not published as fired by a rule")
     since = time.time()
     p2.spawn()
     p2.came_up()

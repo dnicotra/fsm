@@ -83,6 +83,14 @@ for code written against an earlier commit.
 
 ### Fixed
 
+- Transitions were often published without their sender: a rule-fired transition with an
+  entry callback (any trip that drops an output), or a command whose callbacks were still
+  running in its target state, was published by the scheduler before the action that
+  caused it could say who it was. `labfsm watch` then printed no "by rule" or "by alice",
+  the log no "(from ...)", and the chaos test's check that no rule fires on stale state
+  counted no rule-fired transitions at all, so it could not fail. Each transition now
+  records its sender when it happens; the chaos test also checks that its positive
+  control is counted.
 - On Python 3.11, stopping a machine while a command ran could hang forever
   (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
   scheduler's polling loop ignored); CI's 3.11 job hung since the scheduler was added. The
