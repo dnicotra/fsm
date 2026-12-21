@@ -108,7 +108,8 @@ for code written against an earlier commit.
   `labfsm.errors.BusUnreachable`); runtimes keep waiting for their server, and a connected
   transport still reconnects forever.
 - `labfsm run FILE -d NOPE` printed a traceback; a domain with no machine is now a usage
-  error (exit status 2), like `nothing to host`.
+  error (exit status 2), like `nothing to host`. So is a `FILE` or `--config` file that
+  does not exist (`labfsm run`, `labfsm diagram`), which also printed a traceback.
 
 ### Security
 

@@ -13,6 +13,8 @@
 A `--domain` that no machine of the file belongs to is a usage error (exit status 2):
 `Invalid value: no machine in domain(s) ['NOPE']`. The same error names a domain that
 `deploy.yaml` maps to this PC but that no machine of the file belongs to.
+A `FILE` or `--config` that does not exist is a usage error too: `Invalid value for
+'file': file 'nope.py' does not exist.`
 
 ## A `labfsm` command hangs, or "cannot reach the NATS server"
 

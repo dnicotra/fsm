@@ -45,7 +45,10 @@ def _setup_logging(level: str) -> None:
 
 @app.command()
 def run(
-    file: Annotated[Path, typer.Argument(help="Python file defining the machines.")],
+    file: Annotated[
+        Path,
+        typer.Argument(help="Python file defining the machines.", exists=True, dir_okay=False),
+    ],
     domain: Annotated[
         list[str] | None, typer.Option("--domain", "-d", help="Domain to host (repeatable).")
     ] = None,
@@ -81,7 +84,10 @@ def run(
     panels: Annotated[
         Path | None, typer.Option("--panels", help="Directory of HTML panels.")
     ] = None,
-    config: Annotated[Path | None, typer.Option("--config", help="deploy.yaml")] = None,
+    config: Annotated[
+        Path | None,
+        typer.Option("--config", help="deploy.yaml", exists=True, dir_okay=False),
+    ] = None,
     hb_interval: Annotated[
         float | None, typer.Option("--hb-interval", help="Heartbeat period in seconds.")
     ] = None,
@@ -594,7 +600,10 @@ def manual(
 
 @app.command()
 def diagram(
-    file: Annotated[Path, typer.Argument(help="Python file defining the machines.")],
+    file: Annotated[
+        Path,
+        typer.Argument(help="Python file defining the machines.", exists=True, dir_okay=False),
+    ],
     output: Annotated[
         Path | None,
         typer.Option(

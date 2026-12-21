@@ -173,3 +173,26 @@ async def test_only_clients_give_up_the_first_connection() -> None:
     with pytest.raises(TimeoutError):  # still retrying when we stop waiting
         await asyncio.wait_for(runtime.connect(), 1.0)
     await runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["run", "nope.py"], "'nope.py' does not exist"),
+        (
+            ["run", "examples/hello/heater.py", "--config", "nope.yaml"],
+            "'nope.yaml' does not exist",
+        ),
+        (["run", "examples/hello"], "is a directory"),
+        (["diagram", "nope.py"], "'nope.py' does not exist"),
+    ],
+    ids=["run-file", "run-config", "run-directory", "diagram-file"],
+)
+def test_missing_file_is_a_usage_error(
+    args: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    result = CliRunner().invoke(cli_module.app, args)
+    assert result.exit_code == 2, result.output
+    assert message in result.stderr
+    assert not isinstance(result.exception, FileNotFoundError)
