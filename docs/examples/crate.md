@@ -2,7 +2,7 @@
 
 Sixteen high-voltage channels, each its own machine, powered and supervised as a group by a
 crate machine.
-[`examples/crate/crate.py`](https://github.com/dnicotra/fsm/blob/main/examples/crate/crate.py)
+[`examples/crate/crate.py`](https://github.com/dnicotra/labfsm/blob/main/examples/crate/crate.py)
 
 **Shows:** `instance(...)` for many instances of one class, `Children("HV::ch{00..15}")`,
 `all` / `any` / `count` predicates, commands to a whole group with `asyncio.gather`,

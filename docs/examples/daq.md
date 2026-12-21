@@ -3,7 +3,7 @@
 A separate data-acquisition process writes its data straight to disk; labfsm controls it
 through a small control socket, follows its health, numbers the runs and records the
 conditions in every file.
-[`examples/daq/`](https://github.com/dnicotra/fsm/tree/main/examples/daq)
+[`examples/daq/`](https://github.com/dnicotra/labfsm/tree/main/examples/daq)
 
 **Shows:** a wrapper machine around an external control API, transitional states
 (`configuring`, `stopping`) ended by rules on a polled status, event arguments

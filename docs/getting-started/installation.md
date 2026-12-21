@@ -4,7 +4,7 @@ labfsm needs **Python 3.11 or later**. Install it from a clone of the repository
 environment:
 
 ```console
-$ git clone https://github.com/dnicotra/fsm.git && cd fsm
+$ git clone https://github.com/dnicotra/labfsm.git && cd labfsm
 $ python -m venv .venv && . .venv/bin/activate
 $ pip install -e ".[nats,ui]"
 ```
