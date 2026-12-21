@@ -31,7 +31,7 @@ from .rules import Predicate
 from .runtime import DomainRuntime, ParameterChange
 from .tree import Tree
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "DEAD",

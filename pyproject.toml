@@ -4,12 +4,32 @@ build-backend = "hatchling.build"
 
 [project]
 name = "labfsm"
-version = "0.1.0"
+dynamic = ["version"]  # from src/labfsm/__init__.py: see [tool.hatch.version]
 description = "Hierarchical, distributed state machines built on python-statemachine, in the style of SMI++."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "Davide Nicotra" }]
+keywords = [
+    "state machine", "fsm", "statechart", "control system", "slow control", "laboratory",
+    "instrumentation", "SMI++", "NATS", "distributed",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: System :: Hardware",
+    "Typing :: Typed",
+]
 dependencies = [
     "python-statemachine>=3.0,<4",
     "msgpack>=1.0",
@@ -50,6 +70,9 @@ docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
 [project.scripts]
 labfsm = "labfsm.cli:main"
+
+[tool.hatch.version]
+path = "src/labfsm/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/labfsm"]

@@ -1,20 +1,23 @@
 # Installation
 
-labfsm needs **Python 3.11 or later**. Install it from a clone of the repository into a virtual
-environment:
+labfsm needs **Python 3.11 or later**. Install it from [PyPI](https://pypi.org/project/labfsm/)
+into a virtual environment:
+
+```console
+$ python -m venv .venv && . .venv/bin/activate
+$ pip install "labfsm[nats,ui]"
+```
+
+The tutorial runs the examples of the repository, which the package does not include.
+Clone it too:
 
 ```console
 $ git clone https://github.com/dnicotra/labfsm.git && cd labfsm
-$ python -m venv .venv && . .venv/bin/activate
-$ pip install -e ".[nats,ui]"
 ```
 
-The clone gives you the examples, which the tutorial uses. To add labfsm to a project of
-your own without cloning it, install it straight from GitHub:
-
-```console
-$ pip install "labfsm[nats,ui] @ git+https://github.com/dnicotra/labfsm"
-```
+To try changes not released yet, install from the clone instead (`pip install -e
+".[nats,ui]"`), or straight from GitHub:
+`pip install "labfsm[nats,ui] @ git+https://github.com/dnicotra/labfsm"`.
 
 The core has few dependencies (python-statemachine, pydantic, msgpack, typer, PyYAML). The
 rest is optional:
@@ -30,9 +33,8 @@ rest is optional:
 Check it works:
 
 ```console
-$ labfsm --help
- Usage: labfsm [OPTIONS] COMMAND [ARGS]...
- Run and operate hierarchical, distributed state machines.
+$ labfsm --version
+labfsm 1.0.0
 ```
 
 ## Run the example lab

@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: ["**"]  # not tags: a release tag runs this through release.yml
   pull_request:
+  workflow_call:      # release.yml runs it before publishing
 
 env:
   NATS_VERSION: v2.10.24

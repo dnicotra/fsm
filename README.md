@@ -63,11 +63,12 @@ The same code runs in one process (in-memory bus) or across machines (NATS), unc
 
 ## Quickstart
 
-Python 3.11 or later. From a clone of this repository:
+Python 3.11 or later. Install labfsm, and clone this repository for its examples:
 
 ```console
 $ python -m venv .venv && . .venv/bin/activate
-$ pip install -e ".[nats,ui]"
+$ pip install "labfsm[nats,ui]"
+$ git clone https://github.com/dnicotra/labfsm.git && cd labfsm
 $ labfsm run examples/lab/lab.py --ui
 labfsm: UI on http://0.0.0.0:8080/ (local view: http://127.0.0.1:8081/local)
 labfsm: hosting LAB::Measurement, PSU::PowerSupply, TEMP::Chiller, ... on memory://
