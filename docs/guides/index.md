@@ -44,7 +44,7 @@ Task-oriented pages, each about one topic in depth.
 
 -   **[Exporting data](exporters.md)**
 
-    InfluxDB and Prometheus.
+    Prometheus and InfluxDB, and writing your own exporter.
 
 -   **[Troubleshooting](troubleshooting.md)**
 

@@ -4,11 +4,24 @@
 $ labfsm --help
 ```
 
+`labfsm run` hosts machines; every other command is a **client** of a running system.
+
 All client commands find the bus in `--bus` or the `LABFSM_BUS` environment variable (default
-`nats://127.0.0.1:4222`). Commands that act on machines act as `--as USER` or `LABFSM_USER`
-(default `user@hostname`). An operation the machine refuses exits with status **1** and
-prints the reason (`TransitionNotAllowed`, `NotOwner`, `SettingRejected`, `MachineDead`,
+`nats://127.0.0.1:4222`): they need a NATS server, and wait for one if none answers at that
+address. Commands that act on machines (`send`, `abort`, `set`, `take`, `release`,
+`exclude`, `include`, `manual`) act as `--as USER` or `LABFSM_USER` (default
+`user@hostname`), and obey [ownership](../guides/ownership.md) like any other client. An
+operation the machine refuses exits with status **1** and prints the reason
+(`TransitionNotAllowed`, `NotOwner`, `SettingRejected`, `MachineDead`,
 `CommandTimeout`...); a usage error exits with status **2**.
+
+| command | does |
+|---|---|
+| [`run`](#labfsm-run) | host the machines of a file |
+| [`tree`](#labfsm-tree), [`get`](#labfsm-get), [`watch`](#labfsm-watch) | look at the machines |
+| [`send`](#labfsm-send), [`abort`](#labfsm-abort), [`set`](#labfsm-set) | command them |
+| [`take`, `release`](#labfsm-take-labfsm-release), [`exclude`, `include`](#labfsm-exclude-labfsm-include), [`manual`](#labfsm-manual) | share and partition the tree |
+| [`diagram`](#labfsm-diagram) | draw them |
 
 ## `labfsm run`
 
@@ -31,7 +44,7 @@ $ labfsm run FILE [--domain D]... [--bus URL] [--ui] [--config deploy.yaml] [opt
 | `--ui-read-only` | off | the overview shows everything but refuses commands, setting writes and ownership changes (the local view is unaffected) |
 | `--ui-origin` | | extra origin allowed to use the overview, e.g. a reverse proxy's `https://lab.example.org` (repeatable); pages from any other site are refused |
 | `--local-port` | ui-port + 1 | local expert view port (always on 127.0.0.1) |
-| `--panels` | `panels/` next to FILE | directory of HTML panels |
+| `--panels` | `panels/` next to FILE, if it exists | directory of HTML panels |
 | `--prometheus` | | serve Prometheus metrics on this port |
 | `--log-level` | `INFO` | `DEBUG`, `INFO`, `WARNING`... |
 | `--debug` | off | debug logs and a loop-lag watchdog (warns above 100 ms) |
@@ -54,7 +67,8 @@ LAB::Measurement  ready  owner=alice
 └─ HV::ch01  on  (excluded)
 ```
 
-`--wait` is how long to listen for heartbeats before printing. `--json` prints
+`--wait` is how long to listen for heartbeats before printing: a machine whose domain has
+not sent a heartbeat by then is left out. `--json` prints
 `{name: {state, owner, manual, excluded, children}}`.
 
 ## `labfsm get`
@@ -72,9 +86,12 @@ $ labfsm get PSU::PowerSupply.current
 1.2 A
 $ labfsm get PSU::PowerSupply.current --json
 {"value": 1.2, "quality": "ok"}
+$ labfsm get PSU::PowerSupply --json
+{"state": "on", "owner": null, "allowed_events": ["switch_off", "trip"], "params": {"voltage": {"value": 12.0, "quality": "ok"}, ...}}
 ```
 
-A value whose quality is not `ok` is followed by `[error]` or `[stale]`. Large lists are
+`events` are the events allowed in the current state that you can send; `automatic` the
+allowed ones that a rule fires (`--json` lists both in `allowed_events`). A value whose quality is not `ok` is followed by `[error]` or `[stale]`. Large lists are
 abbreviated (`<list 1000x1000>`). Events marked `.interrupts()` are listed as
 `ramp_down (interrupts)`.
 
@@ -94,7 +111,7 @@ Prints the machine's new state. Values are parsed as JSON when possible (`42`, `
 ## `labfsm abort`
 
 ```console
-$ labfsm abort MACHINE [--as USER]
+$ labfsm abort MACHINE [--timeout 5] [--as USER]
 $ labfsm abort HV::ch00
 HV::ch00: interrupted
 ramping
@@ -109,16 +126,18 @@ and control actions are never interrupted. See
 ## `labfsm set`
 
 ```console
+$ labfsm set MACHINE.PARAM VALUE [--timeout 5] [--as USER]
 $ labfsm set PSU::PowerSupply.v_set 12
 12.0
 ```
 
-Prints the value the machine accepted (converted to the parameter's type).
+Prints the value the machine accepted (converted to the parameter's type). `VALUE` is
+parsed like `send`'s arguments.
 
 ## `labfsm watch`
 
 ```console
-$ labfsm watch [PATTERN] [--count N] [--duration S]
+$ labfsm watch [PATTERN] [--count N] [--duration S] [--wait 1.5]
 $ labfsm watch 'HV::*'
 10:17:48 HV::ch02 tripped (on -> trip) by rule
 10:17:48 HV::ch02.imon = 20.5
@@ -126,7 +145,8 @@ $ labfsm watch 'HV::*'
 
 Streams transitions (with the event and who sent it) and parameter changes of the machines
 whose names match the glob `PATTERN` (default `*`), until Ctrl+C, `--count` lines or
-`--duration` seconds.
+`--duration` seconds. Machines are matched among those announced within `--wait`
+seconds of starting.
 
 ## `labfsm take`, `labfsm release`
 
@@ -134,6 +154,7 @@ whose names match the glob `PATTERN` (default `*`), until Ctrl+C, `--count` line
 $ labfsm take LAB::Measurement --as alice [--ttl 600] [--force]
 LAB::Measurement owned by alice for 600 s
 $ labfsm release LAB::Measurement --as alice [--force]
+LAB::Measurement released
 ```
 
 A lease from `take` is **not renewed**: it lasts `--ttl` seconds unless released. `--force`
@@ -143,16 +164,31 @@ takes (or releases) a machine somebody else owns; it is logged. See
 ## `labfsm exclude`, `labfsm include`
 
 ```console
-$ labfsm exclude LAB::Measurement HV::ch01
-$ labfsm include LAB::Measurement HV::ch01
+$ labfsm exclude PARENT CHILD [--as USER]
+$ labfsm exclude LAB::Measurement HV::ch01 --as alice
+HV::ch01 excluded from LAB::Measurement
+$ labfsm include LAB::Measurement HV::ch01 --as alice
+HV::ch01 included in LAB::Measurement
 ```
+
+An excluded child is ignored by its parent's rules and aggregates, gets no commands from
+it and leaves its ownership tree. Excluding needs the right to command the parent: if
+somebody owns it, only they can. See
+[Ownership and partitioning](../guides/ownership.md#excluding-a-child).
 
 ## `labfsm manual`
 
 ```console
-$ labfsm manual HV::ch00 on
-$ labfsm manual HV::ch00 off
+$ labfsm manual MACHINE [on|off] [--as USER]
+$ labfsm manual HV::ch00 on --as alice
+HV::ch00 manual mode on
+$ labfsm manual HV::ch00 off --as alice
+HV::ch00 manual mode off
 ```
+
+A machine in manual mode ignores its parent's commands but keeps publishing its state.
+`on` is the default. Like `exclude`, it obeys ownership. See
+[Manual mode](../guides/ownership.md#manual-mode).
 
 ## `labfsm diagram`
 
@@ -161,6 +197,7 @@ $ labfsm diagram FILE                     # Markdown with Mermaid diagrams on st
 $ labfsm diagram FILE -o lab.md
 $ labfsm diagram FILE -o lab.svg          # lab.svg (the tree) + lab.<Class>.svg per class
 $ labfsm diagram FILE -o lab.dot          # Graphviz sources (needs the [diagrams] extra)
+wrote lab.dot, lab.Measurement.dot, lab.PowerSupply.dot, ...
 ```
 
 Per-machine diagrams come from python-statemachine; SVG uses Graphviz when it is installed

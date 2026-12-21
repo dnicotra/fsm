@@ -78,7 +78,7 @@ with pytest.raises(CommandInterrupted):
 | `await tree.kill("LAB")` | the process hosting domain `LAB` crashes (no `fsm_shutdown()`) |
 | `await tree.revive("LAB")` | it restarts (fresh machines, new incarnation) |
 | `await tree.disconnect("LAB")` / `tree.reconnect("LAB")` | its network connection drops / comes back |
-| a `Setting` on the machine that drives the simulator | an instrument misbehaving (`sim_runaway`, `sim_leak`); not while a command runs: a setting write waits for it |
+| a `Setting` on the machine that drives the simulator | an instrument misbehaving (`sim_runaway`, `sim_leak`); a setting write waits for a running command, unless the setting is `immediate` |
 | changing the simulator object directly (`tree.machine(...).hw.spark_at = 600`) | the same, at any moment |
 | replacing a driver method on `tree.machine(...)` | a driver raising errors |
 

@@ -1,16 +1,17 @@
 # Getting started
 
 This tutorial takes about an hour. Every step runs on a laptop: the instruments are
-simulated, and you only need a NATS server for the third step.
+simulated, and you only need a NATS server for step 3.
 
-1. **[Installation](installation.md)** — install labfsm and run the example lab.
-2. **[Your first machine](first-machine.md)** — wrap one instrument: states, a reading, a
-   setting, a rule. Run it, poke it from Python, from the command line and from the browser.
-3. **[Machines working together](coordinating.md)** — a coordinator with children, a peer
+First, **[install labfsm](installation.md)** and run the example lab. Then:
+
+1. **[Your first machine](first-machine.md)** — wrap one instrument: states, a reading, a
+   setting, a rule. Run it, poke it from Python and from the browser.
+2. **[Machines working together](coordinating.md)** — a coordinator with children, a peer
    interlock, rules on other machines' states and parameters.
-4. **[Going distributed](distributed.md)** — the same code over NATS in several processes;
+3. **[Going distributed](distributed.md)** — the same code over NATS in several processes;
    what happens when one of them dies.
-5. **[Operating the lab](operating.md)** — the web UI, the command line, and sharing the lab
+4. **[Operating the lab](operating.md)** — the web UI, the command line, and sharing the lab
    with ownership.
 
 After that, the [concepts](../concepts.md) page explains how it all works, the

@@ -61,6 +61,7 @@ $ export LABFSM_BUS=nats://127.0.0.1:4222
 | take, release a machine | `labfsm take LAB::Measurement --as alice`, `labfsm release ...` |
 | take a child out of its parent's control | `labfsm exclude LAB::Measurement HV::ch01` |
 | stop a machine obeying its parent | `labfsm manual HV::ch00 on` |
+| put it back | `labfsm include LAB::Measurement HV::ch01`, `labfsm manual HV::ch00 off` |
 | draw the machines | `labfsm diagram examples/lab/lab.py -o lab.svg` |
 
 Refused operations exit with status 1 and say why — the same exception types Python code
@@ -106,7 +107,8 @@ async with Tree.connect("nats://127.0.0.1:4222", user="alice") as tree:
     ...
 ```
 
-Two more tools partition the tree:
+Two more tools partition the tree. Both obey ownership: on an owned machine, only its owner
+can use them.
 
 `exclude`
 :   The parent stops counting the child in its rules and aggregates, stops sending it

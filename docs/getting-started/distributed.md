@@ -44,7 +44,7 @@ $ labfsm get VAC::gauge
 VAC::gauge  good
   events: vent
   automatic: lost
-  pressure = 1e-07 mbar
+  pressure = 1.04563e-06 mbar
 $ labfsm send HV::supply ramp_up
 ramping
 $ labfsm tree
@@ -80,15 +80,15 @@ the HV is on:
 ```console
 $ labfsm watch
 10:17:48 HV::supply tripped (on -> trip) by rule
+10:17:48 VAC::gauge DEAD
 10:17:48 HV::supply.voltage = 0.0
-10:17:49 VAC::gauge DEAD
 ```
 
 Every runtime publishes a **heartbeat** per domain (every second by default). After three
 missed heartbeats, everybody — the HV supply, the UI, `labfsm watch` — shows the gauge as
-`DEAD`, and its parameters as `stale`. Each process decides this on its own, which is why
-the HV (whose rule saw a vacuum that is no longer good) tripped a moment before `labfsm watch`
-printed the gauge as DEAD.
+`DEAD`, and its parameters as `stale`. Each process decides this on its own: the HV supply
+noticed first and tripped (a dead gauge is definitely not *good*), a moment before
+`labfsm watch` printed the gauge as DEAD.
 
 Start the gauge again: it comes back in its initial state (`vented`), the others notice its
 new heartbeat, fetch a fresh snapshot of its state and carry on. The same happens after a
