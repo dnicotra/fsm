@@ -111,13 +111,17 @@ responders". Commands and snapshots are therefore served on
 Publications keep the spec's subjects. The in-memory transport mirrors the NATS behaviour
 (a plain matching subscriber swallows a request) and the conformance suite checks it.
 
-## D15 — the project is called `fsm`
+## D15 — the project is called `labfsm`
 
-The spec's working name was `statemachine-dist`. The project is named `fsm`: the
-distribution, the import package (`import fsm`), the command (`fsm run ...`), the loggers
-(`fsm.*`), the environment variables (`FSM_BUS`, `FSM_USER`, ...) and the internal prefixes
-(`fsm.<domain>...` subjects, the `fsm_owners` KV bucket) all use it. The `<sm-*>` HTML
-elements keep the spec's names.
+The spec's working name was `statemachine-dist`; the project was first called `fsm`, and was
+renamed `labfsm` before its first release because `fsm` is taken on PyPI (and a second `fsm`
+package would clash on `import fsm`). `labfsm` names the distribution, the import package
+(`import labfsm`), the command (`labfsm run ...`), the loggers (`labfsm.*`) and the
+environment variables (`LABFSM_BUS`, `LABFSM_USER`). Names on the wire and in user code keep
+the short `fsm` prefix, so the rename changed nothing on the bus: the subjects
+(`fsm.<domain>...`), the `fsm_owners` KV bucket, the hook methods and attributes
+(`fsm_resume()`, `fsm_shutdown()`, `fsm_sleep()`...), the UI's `X-FSM-Token` header and the
+default InfluxDB measurement. The `<sm-*>` HTML elements keep the spec's names.
 
 ## D16 — large parameter values
 
@@ -161,7 +165,7 @@ the action runs:
   runs, they interrupt it if they are allowed in the current state (after the usual owner
   and manual-mode checks), otherwise they wait and run first. The interrupted caller gets
   `CommandInterrupted`.
-- **`abort`** (a control action; `handle.abort()`, `fsm abort`, the UI's abort button)
+- **`abort`** (a control action; `handle.abort()`, `labfsm abort`, the UI's abort button)
   interrupts the running command and drops the commands waiting behind it.
 - **Protective work is never interrupted**: rule cascades (an `on_trip` ramping down must
   finish), setting writes and control actions run to completion; interrupting events wait
@@ -185,7 +189,7 @@ driver calls still never overlap (D6). A blocking callback that does neither hol
 thread until it returns: the interruption still takes effect at once on the state machine,
 but the next blocking call waits, and a warning is logged.
 
-The worker thread is fsm's own `WorkerThread` (`fsm/worker.py`) rather than a
+The worker thread is labfsm's own `WorkerThread` (`labfsm/worker.py`) rather than a
 `ThreadPoolExecutor`: an executor keeps its queue to itself, and a read queued while a
 callback was between two sleeps would have waited for the whole callback, freezing that
 parameter for the rest of the ramp. It is a daemon thread, so a driver call that never
@@ -201,7 +205,7 @@ of either app (WebSockets are not bound by the same-origin policy), and **DNS re
 (a page re-points its own host name at `127.0.0.1`, so its requests count as same-origin).
 All three worked: a form on another site could force a state through the local view.
 
-Both apps now sit behind an ASGI middleware (`fsm/ui/security.py`) that refuses with 403:
+Both apps now sit behind an ASGI middleware (`labfsm/ui/security.py`) that refuses with 403:
 
 - WebSocket handshakes and state-changing requests whose `Origin` names another site than
   their `Host`, unless listed with `--ui-origin` (a reverse proxy's public origin). A
@@ -234,7 +238,7 @@ supply to 0 V?), so each machine chooses, with a minimal default:
 - The **default** (`None`) is the old behaviour: the initial state, entered with its
   callbacks. For the usual machine whose initial state is `off`, that already drives the
   hardware to safe.
-- `fsm_shutdown()` runs on a graceful stop (`DomainRuntime.stop()`, which `fsm run` calls
+- `fsm_shutdown()` runs on a graceful stop (`DomainRuntime.stop()`, which `labfsm run` calls
   on Ctrl+C and `SIGTERM`, and `Tree.close()`), after the host stopped serving commands,
   interrupted the running command (`CommandInterrupted` "... by shutdown"), let a running
   rule cascade finish and stopped polling. It runs through `_call` (worker thread for a
@@ -247,9 +251,9 @@ get their replies during a graceful stop.
 
 ## D20 — guards against accidents; isolation against people
 
-The lab is protected from people who mean harm by its network, not by fsm (the owner's
-choice): fsm offers no authentication, and a lab that needs it puts its PCs, its NATS server
-and its UI on a network of their own. Within that network fsm guards against accidents:
+The lab is protected from people who mean harm by its network, not by labfsm (the owner's
+choice): labfsm offers no authentication, and a lab that needs it puts its PCs, its NATS server
+and its UI on a network of their own. Within that network labfsm guards against accidents:
 
 - **each browser is its own user** (`ui@<browser address>`). Before, every browser of an
   overview was `ui@<server>`, the same user, so ownership taken in one browser let all the
@@ -262,12 +266,12 @@ and its UI on a network of their own. Within that network fsm guards against acc
 - The bus: NATS URLs already carry TLS (`tls://`) and credentials (`nats://user:pass@`);
   documented rather than wrapped in options.
 
-## D21 — fsm is the operating layer; rules can fail safe
+## D21 — labfsm is the operating layer; rules can fail safe
 
-The owner chose: fsm is the lab's operating layer, and hazards are protected in hardware
-(an instrument's own limits, an interlock loop, a PLC, a watchdog relay). fsm's rules are
+The owner chose: labfsm is the lab's operating layer, and hazards are protected in hardware
+(an instrument's own limits, an interlock loop, a PLC, a watchdog relay). labfsm's rules are
 operational interlocks and a second line of defence, never the only one. This is also the
-promise fsm can keep to other labs: a Python process on a PC can die, stall or hang on a
+promise labfsm can keep to other labs: a Python process on a PC can die, stall or hang on a
 driver call, and a crash runs no code at all.
 
 What follows from it:
@@ -281,7 +285,7 @@ What follows from it:
   It cannot detect a reading frozen by a hung driver call (stable values are not
   re-published), which the docs say.
 - The docs state the role plainly (rules guide, "Interlocks and safety") with a test for
-  each hazard: what happens if fsm freezes for ten seconds at the worst moment?
+  each hazard: what happens if labfsm freezes for ten seconds at the worst moment?
 
 ## D22 — immediate settings
 

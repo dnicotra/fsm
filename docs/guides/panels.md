@@ -1,6 +1,6 @@
 # Panels and synoptics
 
-`fsm run FILE --ui` serves a web UI from the runtime process. Out of the box, every machine
+`labfsm run FILE --ui` serves a web UI from the runtime process. Out of the box, every machine
 gets a usable panel. When you want more, there are two more levels — each overrides the
 one before:
 
@@ -9,8 +9,8 @@ one before:
 3. **Free HTML panels** — your own pages with `<sm-*>` elements, hot-reloaded.
 
 ```console
-$ fsm run lab.py --ui                     # overview on :8080, local view on 127.0.0.1:8081
-$ fsm run lab.py --ui --ui-port 9000 --local-port 9001 --panels ./panels
+$ labfsm run lab.py --ui                     # overview on :8080, local view on 127.0.0.1:8081
+$ labfsm run lab.py --ui --ui-port 9000 --local-port 9001 --panels ./panels
 ```
 
 The browser talks to the runtime over a WebSocket and never to the bus; each page subscribes
@@ -48,7 +48,7 @@ Put a `Panel` class inside the machine to arrange the widgets yourself. From the
 lab's power supply:
 
 ```python
-from fsm.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
+from labfsm.ui.panels import Big, Buttons, Input, Row, StateBadge, Trend
 
 class PowerSupply(DistributedStateMachine, domain="PSU"):
     ...

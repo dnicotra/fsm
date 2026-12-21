@@ -27,7 +27,7 @@ def make_transport(url: str) -> Transport:
             from .nats import NatsTransport
         except ImportError as err:  # pragma: no cover - depends on extras
             raise ImportError(
-                "the NATS transport needs the 'nats' extra: pip install fsm[nats]"
+                "the NATS transport needs the 'nats' extra: pip install labfsm[nats]"
             ) from err
         return NatsTransport(url)
     raise ValueError(f"unsupported bus URL {url!r} (use nats://host:port or memory://)")

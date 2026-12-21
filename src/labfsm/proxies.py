@@ -72,7 +72,7 @@ __all__ = [
     "split_name",
 ]
 
-log = logging.getLogger("fsm.proxies")
+log = logging.getLogger("labfsm.proxies")
 
 UNKNOWN = "UNKNOWN"
 """Pseudo-state: no trusted information yet (waiting for a snapshot)."""
@@ -886,7 +886,7 @@ class _CommandingProxy(_BaseProxy):
 
     async def abort(self, timeout: float = DEFAULT_TIMEOUT) -> bool:
         """Interrupt the command the machine is running and drop the commands waiting
-        behind it (their senders get :class:`~fsm.errors.CommandInterrupted`). Does not
+        behind it (their senders get :class:`~labfsm.errors.CommandInterrupted`). Does not
         wait in line. Returns whether a running command was interrupted. Automatic
         transitions, setting writes and control actions are never interrupted."""
         return bool(await self.control("abort", timeout=timeout))

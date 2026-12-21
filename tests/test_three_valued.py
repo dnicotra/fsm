@@ -15,11 +15,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from statemachine import State
 
-from fsm import Child, Children, DistributedStateMachine
-from fsm.machine import binding
-from fsm.messages import ParamValue
-from fsm.proxies import UNKNOWN, ChildProxy, ChildrenProxy
-from fsm.rules import Predicate
+from labfsm import Child, Children, DistributedStateMachine
+from labfsm.machine import binding
+from labfsm.messages import ParamValue
+from labfsm.proxies import UNKNOWN, ChildProxy, ChildrenProxy
+from labfsm.rules import Predicate
 
 STATES = ["a", "b", "DEAD"]
 

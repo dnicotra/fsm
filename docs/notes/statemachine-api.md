@@ -1,7 +1,7 @@
 # python-statemachine API notes
 
 Investigated against **python-statemachine 3.2.2** (the current release; the spec was
-written against 2.x, see `decisions.md` D1). These notes record what `fsm`
+written against 2.x, see `decisions.md` D1). These notes record what `labfsm`
 relies on and how each piece is integrated.
 
 ## Classes and the metaclass
@@ -35,7 +35,7 @@ relies on and how each piece is integrated.
 ### How `.when()` is integrated
 
 There is no extension point that adds a method to the objects returned by `State.to`.
-`fsm._compat` therefore:
+`labfsm._compat` therefore:
 
 1. defines `DistState(State)` whose `to`/`from_` return `WhenTransitionList`, a
    `TransitionList` subclass with `.when(predicate, interrupt=...)` and `.interrupts()`,

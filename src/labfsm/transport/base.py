@@ -89,7 +89,7 @@ class Transport(abc.ABC):
     @abc.abstractmethod
     def max_payload(self) -> int:
         """Largest message (bytes) this transport accepts. Larger publishes, requests,
-        replies and KV values raise :class:`~fsm.errors.PayloadTooLarge`."""
+        replies and KV values raise :class:`~labfsm.errors.PayloadTooLarge`."""
 
     @abc.abstractmethod
     def add_connection_listener(self, listener: ConnectionListener) -> None:

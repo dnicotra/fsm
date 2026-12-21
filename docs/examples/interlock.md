@@ -46,8 +46,8 @@ gauge DEAD -> HV tripped
 In two processes (start `nats-server -js` first):
 
 ```console
-$ fsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain VAC
-$ fsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain HV --ui
+$ labfsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain VAC
+$ labfsm run examples/interlock/vacuum_hv.py --bus nats://127.0.0.1:4222 --domain HV --ui
 ```
 
 [Going distributed](../getting-started/distributed.md) walks through this split.

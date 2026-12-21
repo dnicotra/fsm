@@ -1,7 +1,7 @@
 # 2. Machines working together
 
 One machine is a nicer driver. Several machines that react to each other are a control
-system. fsm has two kinds of relationship:
+system. labfsm has two kinds of relationship:
 
 | | declared as | can read state and parameters | can send commands | owns it |
 |---|---|---|---|---|
@@ -75,7 +75,7 @@ taken for "all is well".
 !!! warning "Software interlocks are not safety systems"
 
     A rule reacts within a fraction of a second, but it runs in software on a PC. Anything
-    that protects people or expensive equipment must also be enforced in hardware: fsm is
+    that protects people or expensive equipment must also be enforced in hardware: labfsm is
     the operating layer, not the protection ([why](../guides/rules.md#interlocks-and-safety)).
 
 ## A coordinator with children
@@ -128,7 +128,7 @@ passes its constructor arguments.
   Then it checks again, until no rule applies.
 - A rule's transition can still have a guard (`cond=`); if the guard refuses, the next rule
   is tried.
-- More than 32 automatic transitions for one trigger means two rules are fighting: fsm
+- More than 32 automatic transitions for one trigger means two rules are fighting: labfsm
   stops, logs a `RuleLoopError`, and pauses automatic transitions until the next command.
 - Rules are evaluated while a command runs too: one that becomes enabled interrupts the
   command. A `to_error` rule does not wait for `on_configure()` to finish

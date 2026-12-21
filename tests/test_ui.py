@@ -16,9 +16,9 @@ import httpx
 import pytest
 import websockets
 
-from fsm import DomainRuntime
-from fsm.transport.memory import MemoryBus
-from fsm.ui.app import UIServers, serve_ui
+from labfsm import DomainRuntime
+from labfsm.transport.memory import MemoryBus
+from labfsm.ui.app import UIServers, serve_ui
 
 from .conftest import LAB_DIR, _free_port
 

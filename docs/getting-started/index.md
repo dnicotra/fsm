@@ -3,7 +3,7 @@
 This tutorial takes about an hour. Every step runs on a laptop: the instruments are
 simulated, and you only need a NATS server for the third step.
 
-1. **[Installation](installation.md)** — install fsm and run the example lab.
+1. **[Installation](installation.md)** — install labfsm and run the example lab.
 2. **[Your first machine](first-machine.md)** — wrap one instrument: states, a reading, a
    setting, a rule. Run it, poke it from Python, from the command line and from the browser.
 3. **[Machines working together](coordinating.md)** — a coordinator with children, a peer
@@ -19,7 +19,7 @@ are complete programs to copy from.
 
 !!! tip "Already know python-statemachine?"
 
-    Good: you know most of fsm already. A `DistributedStateMachine` is a `StateMachine`
+    Good: you know most of labfsm already. A `DistributedStateMachine` is a `StateMachine`
     with three additions — a **domain**, **parameters** and **relationships** — and one new
     method on transitions, **`.when()`**. Skim [Your first machine](first-machine.md), then
     jump to [Machines working together](coordinating.md).

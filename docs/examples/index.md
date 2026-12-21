@@ -2,7 +2,7 @@
 
 Complete, runnable programs. Every one works on a laptop (the instruments are simulated),
 runs in CI exactly as shown here, and can be started three ways: as a script, with
-`fsm run FILE --ui`, or split over processes with `--bus` and `--domain`.
+`labfsm run FILE --ui`, or split over processes with `--bus` and `--domain`.
 
 | example | shows | domains |
 |---|---|---|
@@ -16,6 +16,6 @@ runs in CI exactly as shown here, and can be started three ways: as a script, wi
 
 ```console
 $ python examples/crate/crate.py                       # as a script
-$ fsm run examples/crate/crate.py --ui                  # hosted, with the web UI
-$ fsm diagram examples/crate/crate.py -o crate.svg      # its diagrams
+$ labfsm run examples/crate/crate.py --ui                  # hosted, with the web UI
+$ labfsm diagram examples/crate/crate.py -o crate.svg      # its diagrams
 ```

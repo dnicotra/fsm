@@ -1,26 +1,26 @@
 # Integrating a DAQ
 
-fsm controls instruments and coordinates them. It does not move your data. The rule of
+labfsm controls instruments and coordinates them. It does not move your data. The rule of
 thumb:
 
-> **Bulk data goes straight from the DAQ to disk (or its own stream). fsm controls the DAQ
+> **Bulk data goes straight from the DAQ to disk (or its own stream). labfsm controls the DAQ
 > and watches it, and carries only small values: state, run number, rates, file names.**
 
 ```mermaid
 flowchart LR
     subgraph DAQPC ["DAQ PC"]
         DAQ["DAQ process<br/>(vendor software, your C++/Rust/Python)"]
-        W["fsm runtime<br/>DAQ::digitizer"]
+        W["labfsm runtime<br/>DAQ::digitizer"]
         W -- "control API: configure / start / stop / status" --> DAQ
     end
     DAQ == "data" ==> FILES[("files, object store,<br/>your own stream")]
-    W <-- "states, rate, file name" --> BUS(("fsm bus"))
+    W <-- "states, rate, file name" --> BUS(("labfsm bus"))
     RC["RUN::control"] <--> BUS
 ```
 
-## Why not inside fsm
+## Why not inside labfsm
 
-fsm is built for control-plane timescales — commands, state changes and polls between tens
+labfsm is built for control-plane timescales — commands, state changes and polls between tens
 of milliseconds and seconds — in Python, on an event loop, over a message bus. Acquisition
 needs the opposite: predictable latency, no garbage-collector pauses, zero-copy buffers,
 backpressure, and surviving a restart of the control system without losing data. Messages
@@ -33,7 +33,7 @@ are also limited to 1 MiB.
 | up to ~kHz, modest volumes | your own Python process: a reader thread, a ring buffer, a file writer |
 | online monitoring | a separate consumer that samples the stream and publishes summaries |
 
-Even a Python DAQ belongs in its **own process**, not in the fsm runtime: its CPU-bound work
+Even a Python DAQ belongs in its **own process**, not in the labfsm runtime: its CPU-bound work
 would compete with the event loop for Python's global interpreter lock.
 
 ## The wrapper machine
@@ -81,8 +81,8 @@ tight alignment).
 
 ## Failure behaviour
 
-- The DAQ process owns its run: if fsm's process dies or loses the network, acquisition
-  carries on (or stops safely by its own rules). When fsm comes back, the wrapper polls the
+- The DAQ process owns its run: if labfsm's process dies or loses the network, acquisition
+  carries on (or stops safely by its own rules). When labfsm comes back, the wrapper polls the
   status and is in sync again.
 - If the DAQ itself disappears, the wrapper's status reader reports it (`UNREACHABLE` in the
   example) and the `failed` rule moves the machine to `error` — which the run controller's

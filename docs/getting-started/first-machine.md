@@ -1,6 +1,6 @@
 # 1. Your first machine
 
-We'll wrap one instrument, a heater, as an fsm machine. It has three states, a temperature
+We'll wrap one instrument, a heater, as an labfsm machine. It has three states, a temperature
 we read, a target we set, and a protective rule. The complete file is
 [`examples/hello/heater.py`](https://github.com/dnicotra/fsm/blob/main/examples/hello/heater.py).
 
@@ -48,7 +48,7 @@ temperature = Monitored(float, unit="°C", every=0.2, limits=(0, 80))
 target = Setting(float, unit="°C", range=(20, 70), default=40.0)
 ```
 
-A **`Monitored`** parameter is a value read from the instrument. fsm calls
+A **`Monitored`** parameter is a value read from the instrument. labfsm calls
 `read_temperature()` every 0.2 s and publishes the value whenever it changes. The `limits`
 are for display (the UI paints the value red outside them) and for the `outside_limits()`
 predicate.
@@ -61,7 +61,7 @@ instrument is never touched.
 !!! note "Blocking calls are fine"
 
     `read_temperature()` would normally talk to the hardware through PyVISA or pyserial and
-    block for a few milliseconds. That's expected: fsm runs your readers, writers and
+    block for a few milliseconds. That's expected: labfsm runs your readers, writers and
     plain (non-`async`) callbacks in a worker thread dedicated to this machine, so a slow
     instrument never freezes anything else.
 
@@ -107,10 +107,10 @@ another PC. Through it you can:
 
 ## Try it in the browser and on the command line
 
-`fsm run` hosts every machine a file defines (here `MACHINES = [Heater]`):
+`labfsm run` hosts every machine a file defines (here `MACHINES = [Heater]`):
 
 ```console
-$ fsm run examples/hello/heater.py --ui
+$ labfsm run examples/hello/heater.py --ui
 ```
 
 Open <http://localhost:8080/>, click **LAB::Heater**: you get a panel generated from the
@@ -122,7 +122,7 @@ diagram.
 
 *A generated panel (this one is the example lab's digitizer).*
 
-## Without fsm
+## Without labfsm
 
 A `DistributedStateMachine` that no runtime hosts is just a python-statemachine
 `StateMachine`, which makes unit tests easy:

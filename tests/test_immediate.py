@@ -9,8 +9,8 @@ import time
 import pytest
 from statemachine import State
 
-from fsm import DistributedStateMachine, MachineHandle, NotOwner, Setting, SettingRejected
-from fsm.testing import TreeFactory
+from labfsm import DistributedStateMachine, MachineHandle, NotOwner, Setting, SettingRejected
+from labfsm.testing import TreeFactory
 
 from .helpers import eventually
 

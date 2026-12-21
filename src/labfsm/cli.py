@@ -1,4 +1,4 @@
-"""The ``fsm`` command line."""
+"""The ``labfsm`` command line."""
 
 from __future__ import annotations
 
@@ -21,11 +21,13 @@ app = typer.Typer(
     help="Run and operate hierarchical, distributed state machines.",
 )
 
-log = logging.getLogger("fsm.cli")
+log = logging.getLogger("labfsm.cli")
 
 DEFAULT_BUS = "nats://127.0.0.1:4222"
 
-BusOpt = Annotated[str, typer.Option("--bus", envvar="FSM_BUS", help="Bus URL (nats://host:port).")]
+BusOpt = Annotated[
+    str, typer.Option("--bus", envvar="LABFSM_BUS", help="Bus URL (nats://host:port).")
+]
 
 
 @app.callback()
@@ -49,7 +51,9 @@ def run(
     ] = None,
     bus: Annotated[
         str | None,
-        typer.Option("--bus", envvar="FSM_BUS", help="Bus URL; default: in-memory (one process)."),
+        typer.Option(
+            "--bus", envvar="LABFSM_BUS", help="Bus URL; default: in-memory (one process)."
+        ),
     ] = None,
     ui: Annotated[bool, typer.Option("--ui", help="Serve the web UI.")] = False,
     ui_port: Annotated[
@@ -145,7 +149,7 @@ async def _run(
         from .exporters import PrometheusExporter
 
         exporter = await PrometheusExporter(port=prometheus).attach(runtime)
-        print(f"fsm: metrics on :{exporter.port}/metrics", file=sys.stderr)
+        print(f"labfsm: metrics on :{exporter.port}/metrics", file=sys.stderr)
     ui_servers = None
     if ui:
         from .ui.app import serve_ui
@@ -161,13 +165,13 @@ async def _run(
         )
         host, port = ui_servers.overview_address
         print(
-            f"fsm: UI on http://{host}:{port}/ "
+            f"labfsm: UI on http://{host}:{port}/ "
             f"(local view: http://127.0.0.1:{ui_servers.local_address[1]}/local)",
             file=sys.stderr,
             flush=True,
         )
     print(
-        f"fsm: hosting {', '.join(runtime.hosts)} on {url}",
+        f"labfsm: hosting {', '.join(runtime.hosts)} on {url}",
         file=sys.stderr,
         flush=True,
     )
@@ -185,7 +189,7 @@ async def _run(
 
 UserOpt = Annotated[
     str | None,
-    typer.Option("--as", envvar="FSM_USER", help="Act as this user (default user@host)."),
+    typer.Option("--as", envvar="LABFSM_USER", help="Act as this user (default user@host)."),
 ]
 TimeoutOpt = Annotated[float, typer.Option("--timeout", help="Command timeout in seconds.")]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Machine-readable output.")]
@@ -659,7 +663,7 @@ def can_encode(text: str, stream: Any = None) -> bool:
 def make_output_safe() -> None:
     """Keep the CLI from crashing on output it cannot encode.
 
-    On Windows, output that is piped or redirected (``fsm tree > tree.txt``) uses the ANSI
+    On Windows, output that is piped or redirected (``labfsm tree > tree.txt``) uses the ANSI
     code page (cp1252...), which has no box-drawing characters and no ``Ω``: Python would
     raise ``UnicodeEncodeError``. Such streams get the ``fsm-ascii`` error handler: unit
     symbols become ASCII (``Ω`` -> ``Ohm``), the tree is drawn with ASCII lines.

@@ -13,7 +13,7 @@ Two apps share one :class:`UIBridge`:
 The browser never talks to the bus: it talks JSON over ``/ws`` to the bridge, which
 subscribes to exactly the machines the open page displays.
 
-Both apps refuse cross-site requests (:mod:`fsm.ui.security`, decision D18), so that a web
+Both apps refuse cross-site requests (:mod:`labfsm.ui.security`, decision D18), so that a web
 page from elsewhere, open in a browser on a lab PC, cannot drive the machines.
 """
 
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 __all__ = ["FAULT_STATES", "UIBridge", "UIServers", "create_app", "serve_ui"]
 
-log = logging.getLogger("fsm.ui")
+log = logging.getLogger("labfsm.ui")
 
 HERE = Path(__file__).parent
 FAULT_STATES = {"fault", "error", "tripped", "alarm", "interlock", DEAD}
@@ -114,7 +114,7 @@ class UIBridge:
         runtime: DomainRuntime | None = None,
         panels_dir: str | Path | None = None,
         user: str | None = None,
-        title: str = "fsm",
+        title: str = "labfsm",
         reload_interval: float = 0.3,
         read_only: bool = False,
     ) -> None:
@@ -327,7 +327,7 @@ class UIBridge:
 
     async def _op(self, conn: Connection, op: str | None, msg: dict[str, Any]) -> Any:
         if op in MUTATING_OPS and self.read_only and not conn.local:
-            raise PermissionError("this overview is read-only (fsm run --ui-read-only)")
+            raise PermissionError("this overview is read-only (labfsm run --ui-read-only)")
         if op == "user":
             if not conn.local and msg.get("user"):
                 conn.user = str(msg["user"])[:64]
@@ -390,7 +390,7 @@ class UIBridge:
 def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] = ()) -> FastAPI:
     """Build the overview app (``local=False``) or the local expert app.
 
-    Both refuse cross-site requests (:class:`~fsm.ui.security.OriginGuard`). The local app
+    Both refuse cross-site requests (:class:`~labfsm.ui.security.OriginGuard`). The local app
     also answers only to loopback host names and requires its CSRF token on posts.
     ``allowed_origins`` are extra origins the overview accepts, such as a reverse proxy's
     public ``https://lab.example.org``.
@@ -700,7 +700,7 @@ async def serve_ui(
         runtime.ownership,
         runtime=runtime,
         panels_dir=panels,
-        title=title or "fsm — " + ", ".join(runtime.domains),
+        title=title or "labfsm — " + ", ".join(runtime.domains),
         read_only=read_only,
     )
     await bridge.start()

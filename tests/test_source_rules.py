@@ -12,7 +12,7 @@ def test_no_asyncio_wait_for() -> None:
     ``async with asyncio.timeout(...)``, which handles cancellation correctly."""
     offenders = [
         f"{path.relative_to(ROOT)}:{n}"
-        for path in sorted((ROOT / "src" / "fsm").rglob("*.py"))
+        for path in sorted((ROOT / "src" / "labfsm").rglob("*.py"))
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if "asyncio.wait_for(" in line and not line.lstrip().startswith("#")
     ]

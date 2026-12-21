@@ -5,11 +5,11 @@ handlers, access control, device-server ecosystems, and people who know them. If
 has a controls group, a long-lived installation, hundreds of devices or a need for those
 services, that is where you should be.
 
-fsm is for the other case: a small lab, a test bench, a detector prototype,
+labfsm is for the other case: a small lab, a test bench, a detector prototype,
 a handful of instruments on two or three PCs, run by the physicists who also write the
 analysis code. There the costs of a full control system dominate:
 
-| | Tango / EPICS | fsm |
+| | Tango / EPICS | labfsm |
 |---|---|---|
 | install | database / IOC infrastructure, device servers, admin | `pip install`, one `nats-server` binary |
 | unit of design | devices and attributes (process variables) | **state machines** with their parameters |

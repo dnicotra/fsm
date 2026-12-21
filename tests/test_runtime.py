@@ -9,7 +9,7 @@ import time
 import pytest
 from statemachine import State
 
-from fsm import (
+from labfsm import (
     CommandTimeout,
     DistributedStateMachine,
     MachineDead,
@@ -18,7 +18,7 @@ from fsm import (
     Tree,
     UnknownMachine,
 )
-from fsm.testing import TreeFactory
+from labfsm.testing import TreeFactory
 
 from .helpers import eventually
 

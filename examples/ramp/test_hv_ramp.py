@@ -12,8 +12,8 @@ import time
 import pytest
 from hv_ramp import HVSupply
 
-from fsm import CommandInterrupted
-from fsm.testing import TreeFactory
+from labfsm import CommandInterrupted
+from labfsm.testing import TreeFactory
 
 
 # --8<-- [start:ramp_down]

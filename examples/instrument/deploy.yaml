@@ -1,4 +1,4 @@
-# Point the machine at a real serial port (needs: pip install "fsm[visa]").
+# Point the machine at a real serial port (needs: pip install "labfsm[visa]").
 machines:
   BENCH::psu:
     port: /dev/ttyUSB0

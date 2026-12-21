@@ -53,7 +53,7 @@ __all__ = [
     "registry",
 ]
 
-log = logging.getLogger("fsm.machine")
+log = logging.getLogger("labfsm.machine")
 
 R = TypeVar("R")
 
@@ -65,7 +65,7 @@ class MachineRegistry:
     """The explicit registry of machine classes declared with ``domain=``.
 
     This is the only global mutable state of the package. Tests get a fresh registry via
-    the ``fsm_registry`` fixture (see :mod:`fsm.testing`).
+    the ``fsm_registry`` fixture (see :mod:`labfsm.testing`).
     """
 
     def __init__(self) -> None:
@@ -362,8 +362,8 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         name: default instance name (default: the class name). The full name is
             ``"DOMAIN::name"``.
 
-    Conventions: a :class:`~fsm.Monitored` ``x`` is read by ``read_x()``; a
-    :class:`~fsm.Setting` ``x`` is written by ``write_x(value)``. Synchronous
+    Conventions: a :class:`~labfsm.Monitored` ``x`` is read by ``read_x()``; a
+    :class:`~labfsm.Setting` ``x`` is written by ``write_x(value)``. Synchronous
     callbacks, readers and writers run in the machine's worker thread when hosted.
     """
 
@@ -470,7 +470,7 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     def fsm_sleep(self, seconds: float) -> None:
         """Sleep in a blocking callback, waking at once if the command is interrupted.
 
-        Raises :class:`~fsm.errors.CommandInterrupted` when interrupted. Use it instead of
+        Raises :class:`~labfsm.errors.CommandInterrupted` when interrupted. Use it instead of
         ``time.sleep`` in long synchronous callbacks (ramps, settling waits) so that an
         interruption takes effect without waiting for the sleep to end. In ``async``
         callbacks use ``asyncio.sleep``: they are cancelled directly.

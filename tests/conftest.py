@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from fsm import Tree
-from fsm.transport.base import Transport
-from fsm.transport.memory import MemoryBus
+from labfsm import Tree
+from labfsm.transport.base import Transport
+from labfsm.transport.memory import MemoryBus
 
-pytest_plugins = ["fsm.testing"]
+pytest_plugins = ["labfsm.testing"]
 
 ROOT = Path(__file__).resolve().parent.parent
 LAB_DIR = ROOT / "examples" / "lab"
@@ -129,7 +129,7 @@ async def transport_factory(request: pytest.FixtureRequest) -> AsyncIterator[Tra
             return t
     else:
         server: NatsServer = request.getfixturevalue("nats_server")
-        from fsm.transport.nats import NatsTransport
+        from labfsm.transport.nats import NatsTransport
 
         bucket = f"fsm_test_{len(request.node.name) % 997}_{int(time.time() * 1000) % 10**8}"
 
@@ -199,7 +199,7 @@ class NatsLab(LabEnv):
         cmd = [
             sys.executable,
             "-m",
-            "fsm.cli",
+            "labfsm.cli",
             "run",
             str(LAB_FILE),
             "--bus",

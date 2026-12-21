@@ -10,7 +10,7 @@ import math
 import time
 from typing import Any
 
-from fsm.sim import FakeInstrument
+from labfsm.sim import FakeInstrument
 
 LATENCY = 0.005  # seconds per call: real drivers block, so do these
 

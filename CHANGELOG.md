@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Renamed to `labfsm`** (decision D15), because `fsm` is taken on PyPI: install
+  `labfsm`, `import labfsm`, run `labfsm run ...`. The environment variables are now
+  `LABFSM_BUS` and `LABFSM_USER`, and the loggers `labfsm.*`. Bus subjects, the `fsm_*`
+  hooks and other wire-level names are unchanged.
+
 - Fixed: on Python 3.11, stopping a machine while a command ran could hang forever
   (`asyncio.wait_for` there can turn a cancellation into a `TimeoutError`, which the
   scheduler's polling loop ignored); CI's 3.11 job hung since the scheduler was added. The
@@ -17,7 +22,7 @@
   waiting for the running command.
 
 - **Windows:** CI runs the in-process tests on Windows (Python 3.13). Fixed: on Windows, CLI
-  output that is piped or redirected (`fsm tree > tree.txt`) uses the ANSI code page and
+  output that is piped or redirected (`labfsm tree > tree.txt`) uses the ANSI code page and
   crashed with `UnicodeEncodeError` on the tree's box-drawing lines and on units such as
   `Ω`; such output now uses ASCII lines and spells those units out (`10 Ohm`).
 
@@ -30,7 +35,7 @@
   be trusted (its reader failed, its machine is DEAD), so that protective rules fail safe:
   `trip = on.to(fault).when(current.above(2.0) | current.unreliable())`. A comparison alone
   is unknown on such a reading and does not fire. The HV ramp example's trip uses it; the
-  rules guide documents fsm's role as the operating layer, with hazards protected in
+  rules guide documents labfsm's role as the operating layer, with hazards protected in
   hardware.
 
 - **Lifecycle hooks** (decision D19): `fsm_resume()` lets a machine start, after a crash or
@@ -41,7 +46,7 @@
   instrument example shows both.
 - **Guards against accidents** (decision D20): each browser is now its own user
   (`ui@<address>`; it used to be one shared `ui@<server>`, so ownership taken in one browser
-  did not keep the others out), and `fsm run --ui-read-only` serves an overview that
+  did not keep the others out), and `labfsm run --ui-read-only` serves an overview that
   refuses commands. Deployment docs: the security model (isolate the network for real
   protection) and NATS URLs with TLS and credentials.
 
@@ -50,20 +55,20 @@
   site could open the UI's WebSocket and send commands (cross-site request forgery,
   WebSocket hijacking, DNS rebinding). Both UI apps now refuse cross-site WebSocket
   handshakes and posts; the local view also requires a per-process CSRF token and answers
-  only to loopback names (decision D18). New `fsm run --ui-origin` for reverse proxies.
+  only to loopback names (decision D18). New `labfsm run --ui-origin` for reverse proxies.
 
 - **Commands are interruptible** (decision D17). A long command no longer freezes its
   machine: state publication stays current, rules are evaluated while its callbacks run,
   and an automatic transition that becomes enabled interrupts it (opt out with
   `.when(p, interrupt=False)`). Events marked `.interrupts()` (e.g. `stop`) interrupt the
-  running command instead of waiting in line; `handle.abort()` / `fsm abort` / the UI's
+  running command instead of waiting in line; `handle.abort()` / `labfsm abort` / the UI's
   abort button interrupt it and drop the waiting commands. Interrupted senders get the
   new `CommandInterrupted`. Rule-fired transitions, setting writes and control actions are
   never interrupted. Blocking callbacks cooperate through `self.fsm_sleep()` (which also
   lets the machine's readings through while it waits) and `self.fsm_interrupted`. New
   guide: *Long commands and interruption*; new example: `examples/ramp` (HV ramp). The
   crate's `power_off` and the interlock's `ramp_down` are now interrupting events.
-- A machine's worker thread is now fsm's own `WorkerThread` instead of a one-thread
+- A machine's worker thread is now labfsm's own `WorkerThread` instead of a one-thread
   `ThreadPoolExecutor` (a daemon thread: a hung driver call no longer keeps the process
   alive). `MachineHost.executor` is gone.
 - Behaviour change: the published state is current while a command's callbacks run (it
@@ -81,10 +86,10 @@
   `examples/hello/test_heater.py`): heater, vacuum interlock, HV crate, serial instrument,
   DAQ integration.
 - Fixed: the `name=` class keyword never worked (it clashed with the metaclass's own
-  parameter). Predicate guards now have readable names in diagrams. `fsm get` lists
+  parameter). Predicate guards now have readable names in diagrams. `labfsm get` lists
   automatic events separately. Command log lines say what was asked.
 
-- Renamed the project from `statemachine-dist` to `fsm` (package, import name, command,
+- Renamed the project from `statemachine-dist` to `labfsm` (package, import name, command,
   environment variables, internal prefixes).
 - Large parameter values (decision D16): transports expose `max_payload` and raise
   `PayloadTooLarge` (the in-memory bus now enforces NATS's 1 MiB default); a value too large
@@ -95,7 +100,7 @@
   thread) is now thread-safe; the UI and CLI abbreviate large values.
 
 ### Phase 0 — groundwork
-- Project replaced: the repository now hosts `fsm` (the earlier `fsm-server`
+- Project replaced: the repository now hosts this project, then called `fsm` (the earlier `fsm-server`
   code remains in git history).
 - Notes on python-statemachine 3.x (`docs/notes/statemachine-api.md`) and design decisions
   (`docs/notes/decisions.md`).
@@ -121,7 +126,7 @@
 ### Phase 2 — NATS transport
 - `NatsTransport`: core NATS pub/sub and request/reply, JetStream KV with emulated per-key
   TTL; passes the transport conformance suite.
-- `fsm run FILE --domain D --bus URL` and `deploy.yaml` loading.
+- `labfsm run FILE --domain D --bus URL` and `deploy.yaml` loading.
 - Request subjects moved to `fsm.<domain>._rpc.<name>.*` (decision D14); the memory
   transport now mirrors NATS's "a plain subscriber swallows requests" semantics.
 - The example-lab integration tests run in-process and split across three OS processes.
@@ -162,12 +167,12 @@
 - Tests over HTTP/WebSocket and in a real browser (Playwright).
 
 ### Phase 6 — polish
-- `fsm diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
+- `labfsm diagram FILE [-o out.svg|.dot|.md]`: per-machine diagrams via
   python-statemachine (Graphviz when installed, else the built-in SVG renderer or Mermaid)
   and the domain tree.
 - Exporters: InfluxDB line protocol (batched, to the v2 HTTP API or any writer) and a
   Prometheus `/metrics` endpoint (`run --prometheus PORT`).
 - Documentation site (mkdocs): quickstart, concepts, lab tutorial, UI, CLI, deployment,
   testing, exporters, "why not Tango or EPICS?"; README with the positioning statement.
-- `FakeInstrument` moved to `fsm.sim` so the example lab runs without pytest
-  (re-exported from `fsm.testing`); `examples/lab/drive.py`.
+- `FakeInstrument` moved to `labfsm.sim` so the example lab runs without pytest
+  (re-exported from `labfsm.testing`); `examples/lab/drive.py`.

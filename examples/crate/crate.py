@@ -4,7 +4,7 @@ aggregates (`all`, `any`, `count`), concurrent commands, and excluding a bad cha
 Run it:
 
     python examples/crate/crate.py
-    fsm run examples/crate/crate.py --ui
+    labfsm run examples/crate/crate.py --ui
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import asyncio
 
 from statemachine import State
 
-from fsm import Children, DistributedStateMachine, Monitored, Setting, Tree, instance
+from labfsm import Children, DistributedStateMachine, Monitored, Setting, Tree, instance
 
 
 # --8<-- [start:channel]

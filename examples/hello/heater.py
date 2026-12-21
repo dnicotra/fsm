@@ -1,10 +1,10 @@
-"""The smallest useful fsm machine: a heater with a temperature reading, a target
+"""The smallest useful labfsm machine: a heater with a temperature reading, a target
 temperature and an over-temperature trip.
 
 Run it:
 
     python examples/hello/heater.py                 # a scripted session, in one process
-    fsm run examples/hello/heater.py --ui           # the same machine with a web UI
+    labfsm run examples/hello/heater.py --ui           # the same machine with a web UI
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import time
 
 from statemachine import State
 
-from fsm import DistributedStateMachine, Monitored, Setting, Tree
+from labfsm import DistributedStateMachine, Monitored, Setting, Tree
 
 
 class SimulatedHeater:

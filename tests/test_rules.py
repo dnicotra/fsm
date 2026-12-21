@@ -6,7 +6,7 @@ import pytest
 from statemachine import State
 from statemachine.exceptions import InvalidDefinition
 
-from fsm import (
+from labfsm import (
     DEAD,
     UNKNOWN,
     Child,
@@ -21,9 +21,9 @@ from fsm import (
     predicate,
     when,
 )
-from fsm import State as DistState
-from fsm.proxies import expand_names
-from fsm.testing import TreeFactory
+from labfsm import State as DistState
+from labfsm.proxies import expand_names
+from labfsm.testing import TreeFactory
 
 from .helpers import eventually
 

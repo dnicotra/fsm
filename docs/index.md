@@ -3,7 +3,7 @@ hide:
   - navigation
 ---
 
-# fsm
+# labfsm
 
 **A lightweight, pure-Python way to run hierarchical, distributed state machines with their
 key parameters — for when Tango Controls or EPICS is too much.**
@@ -13,14 +13,14 @@ has a few states (*off*, *on*, *fault*), a few values worth watching (voltage, t
 event rate) and a few settings. Something has to switch them on in the right order, stop
 the run when one of them trips, and show everybody what is going on.
 
-`fsm` lets you write each instrument as a [python-statemachine](https://python-statemachine.readthedocs.io/)
+`labfsm` lets you write each instrument as a [python-statemachine](https://python-statemachine.readthedocs.io/)
 class, run it on whichever PC the instrument is plugged into, and coordinate them with
 higher-level machines — in the style of CERN's SMI++: **commands go down, states go up,
 and rules react to what the children are doing.**
 
 ```python
 from statemachine import State
-from fsm import Child, DistributedStateMachine, Monitored, Setting
+from labfsm import Child, DistributedStateMachine, Monitored, Setting
 
 class PowerSupply(DistributedStateMachine, domain="PSU"):
     off = State(initial=True); on = State(); fault = State()
@@ -142,7 +142,7 @@ hot reload. No JavaScript build step.
 :material-console-line: **Command line**
 { .card }
 
-`fsm run`, `fsm tree`, `fsm send`, `fsm watch`, `fsm take`, `fsm diagram`... everything
+`labfsm run`, `labfsm tree`, `labfsm send`, `labfsm watch`, `labfsm take`, `labfsm diagram`... everything
 the UI can do, scriptable.
 
 </div>
@@ -154,12 +154,12 @@ right now.*
 
 ## Is it for you?
 
-`fsm` is for small to medium setups: a test bench, a detector prototype, a lab with a handful
+`labfsm` is for small to medium setups: a test bench, a detector prototype, a lab with a handful
 of instruments on a few PCs, run by the people who also write the analysis code. It is
 deliberately small: no historian, no alarm system, no free-standing datapoints, no
 authentication. If you need those, you probably need [Tango or EPICS](why-not-tango-epics.md).
 
 ```console
 $ pip install -e ".[nats,ui]"                  # from a clone of the repository
-$ fsm run examples/lab/lab.py --ui              # open http://localhost:8080
+$ labfsm run examples/lab/lab.py --ui              # open http://localhost:8080
 ```

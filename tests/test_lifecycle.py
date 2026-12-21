@@ -10,9 +10,9 @@ import time
 import pytest
 from statemachine import State
 
-from fsm import CommandInterrupted, DistributedStateMachine, DomainRuntime, Tree
-from fsm.testing import TreeFactory
-from fsm.transport.memory import MemoryBus
+from labfsm import CommandInterrupted, DistributedStateMachine, DomainRuntime, Tree
+from labfsm.testing import TreeFactory
+from labfsm.transport.memory import MemoryBus
 
 # The "hardware" outlives the process: a restarted machine finds it as it was left.
 HARDWARE: dict[str, object] = {}

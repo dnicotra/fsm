@@ -1,9 +1,9 @@
 # Python API
 
-Generated from the source. Everything most programs need is importable from `fsm`:
+Generated from the source. Everything most programs need is importable from `labfsm`:
 
 ```python
-from fsm import (
+from labfsm import (
     DistributedStateMachine, State, instance,          # machines
     Child, Children, Peer,                             # relationships
     Monitored, Setting,                                # parameters
@@ -16,116 +16,116 @@ from fsm import (
 
 ## Machines
 
-::: fsm.DistributedStateMachine
+::: labfsm.DistributedStateMachine
     options:
       members: [fsm_name, active_state_ids, state_name, run_blocking, fsm_sleep, fsm_interrupted, fsm_resume, fsm_shutdown, fsm_default_name]
 
-::: fsm.instance
+::: labfsm.instance
 
-::: fsm.MachineSpec
+::: labfsm.MachineSpec
     options:
       members: [full_name, domain_name]
 
-::: fsm.when
+::: labfsm.when
 
-::: fsm.interrupts
+::: labfsm.interrupts
 
-::: fsm._compat.WhenTransitionList
+::: labfsm._compat.WhenTransitionList
     options:
       members: [when, interrupts]
 
 ## Relationships
 
-::: fsm.Child
+::: labfsm.Child
 
-::: fsm.Children
+::: labfsm.Children
     options:
       members: [any, all, none, count, any_dead]
 
-::: fsm.Peer
+::: labfsm.Peer
 
-::: fsm.proxies.Relationship
+::: labfsm.proxies.Relationship
     options:
       members: [is_, is_dead, params]
 
 ## Parameters
 
-::: fsm.Monitored
+::: labfsm.Monitored
 
-::: fsm.Setting
+::: labfsm.Setting
     options:
       members: [validate]
 
-::: fsm.params.Param
+::: labfsm.params.Param
     options:
       inherited_members: true
       members: [above, below, between, equals, outside_limits, unreliable]
 
 ## Rules
 
-::: fsm.rules.Predicate
+::: labfsm.rules.Predicate
     options:
       members: [evaluate, describe]
 
-::: fsm.predicate
+::: labfsm.predicate
 
 ## Running machines
 
-::: fsm.Tree
+::: labfsm.Tree
     options:
       members: [local, connect, start, close, get, names, machine, host, take, release, exclude, include, set_manual, kill, revive, disconnect, reconnect, settle]
 
-::: fsm.MachineHandle
+::: labfsm.MachineHandle
     options:
       inherited_members: true
       members: [state, is_, is_dead, params, owner, allowed_events, meta, manual, excluded_children, send, abort, control, wait_for, wait_param]
 
-::: fsm.proxies.ParamView
+::: labfsm.proxies.ParamView
     options:
       members: [value, quality, error, ts, limits, set]
 
-::: fsm.proxies.ChildProxy
+::: labfsm.proxies.ChildProxy
     options:
       inherited_members: true
       members: [state, is_, is_dead, params, excluded, send, abort]
 
-::: fsm.proxies.ChildrenProxy
+::: labfsm.proxies.ChildrenProxy
     options:
       members: [active, excluded, any, all, none, count, states, send]
 
-::: fsm.DomainRuntime
+::: labfsm.DomainRuntime
     options:
       members: [start, stop, on_parameter_change, on_state_change, machine, host, domains]
 
-::: fsm.ParameterChange
+::: labfsm.ParameterChange
 
 ## Errors
 
-::: fsm.errors
+::: labfsm.errors
     options:
       show_root_heading: false
       members: [DistError, MachineDead, CommandTimeout, CommandInterrupted, CommandRejected, NotOwner, SettingRejected, RuleLoopError, RemoteError, PayloadTooLarge, UnknownMachine]
 
 ## Testing
 
-::: fsm.sim.FakeInstrument
+::: labfsm.sim.FakeInstrument
 
-::: fsm.testing
+::: labfsm.testing
     options:
       show_root_heading: false
       members: [tree, tree_factory]
 
 ## Exporters
 
-::: fsm.exporters.InfluxLineExporter
+::: labfsm.exporters.InfluxLineExporter
 
-::: fsm.exporters.PrometheusExporter
+::: labfsm.exporters.PrometheusExporter
 
-::: fsm.exporters.influx_line
+::: labfsm.exporters.influx_line
 
 ## UI layouts
 
-::: fsm.ui.panels
+::: labfsm.ui.panels
     options:
       show_root_heading: false
       members: [Row, Col, Big, Value, Input, Toggle, Select, Buttons, Trend, StateBadge, Diagram, Html]

@@ -1,6 +1,6 @@
 # Wire protocol
 
-You never need this to use fsm. It documents what travels on the bus, for debugging with
+You never need this to use labfsm. It documents what travels on the bus, for debugging with
 NATS tools and for integrating other software. The subjects are internal and may change
 between versions.
 
@@ -18,7 +18,7 @@ between versions.
 | KV bucket `fsm_owners`: `parent.<domain>.<name>` | JetStream KV | `ParentLink` |
 
 Payloads are [msgpack](https://msgpack.org/)-encoded pydantic models defined in
-`fsm.messages`. Watch a lab with the [`nats` CLI](https://github.com/nats-io/natscli):
+`labfsm.messages`. Watch a lab with the [`nats` CLI](https://github.com/nats-io/natscli):
 
 ```console
 $ nats sub 'fsm.>' --raw | head

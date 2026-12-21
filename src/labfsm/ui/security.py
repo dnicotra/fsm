@@ -1,6 +1,6 @@
 """Cross-site protection for the UI apps (an ASGI middleware).
 
-fsm has no authentication (decision D11), so the UI trusts whoever can reach it: everyone
+labfsm has no authentication (decision D11), so the UI trusts whoever can reach it: everyone
 on the network for the overview, only this PC for the local expert view. A web browser on
 that PC, however, also runs pages from anywhere, and without these checks such a page could:
 
@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 
 __all__ = ["LOOPBACK_NAMES", "TOKEN_HEADER", "OriginGuard", "new_token"]
 
-log = logging.getLogger("fsm.ui")
+log = logging.getLogger("labfsm.ui")
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]

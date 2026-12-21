@@ -1,24 +1,24 @@
 # Deployment
 
-A deployment is: one NATS server, and one `fsm run` process per group of domains, each on
+A deployment is: one NATS server, and one `labfsm run` process per group of domains, each on
 the PC its instruments are attached to.
 
 ```mermaid
 flowchart LR
     subgraph A ["pc-a (instruments)"]
-        RA["fsm run lab.py -d PSU -d TEMP"]
+        RA["labfsm run lab.py -d PSU -d TEMP"]
     end
     subgraph B ["pc-b (DAQ)"]
-        RB["fsm run lab.py -d DAQ"]
+        RB["labfsm run lab.py -d DAQ"]
     end
     subgraph C ["pc-c (control room)"]
-        RC["fsm run lab.py -d LAB --ui"]
+        RC["labfsm run lab.py -d LAB --ui"]
         N(("nats-server -js"))
     end
     RA <--> N
     RB <--> N
     RC <--> N
-    U(["browsers, fsm CLI, scripts"]) <--> N
+    U(["browsers, labfsm CLI, scripts"]) <--> N
     U -. "http :8080" .-> RC
 ```
 
@@ -27,21 +27,21 @@ flowchart LR
 One [nats-server](https://docs.nats.io/running-a-nats-service/introduction) is enough for a
 lab. Enable JetStream — it stores the ownership leases:
 
-```text title="/etc/nats/fsm.conf"
+```text title="/etc/nats/labfsm.conf"
 listen: 0.0.0.0:4222
 jetstream {
   store_dir: /var/lib/nats
   max_memory_store: 64MB
   max_file_store: 1GB
 }
-# max_payload: 1MB    # the default; fsm parameters must fit in one message
+# max_payload: 1MB    # the default; labfsm parameters must fit in one message
 ```
 
 ```console
-$ nats-server -c /etc/nats/fsm.conf
+$ nats-server -c /etc/nats/labfsm.conf
 ```
 
-Any PC can host it; pick one that is always on. fsm reconnects automatically if the server
+Any PC can host it; pick one that is always on. labfsm reconnects automatically if the server
 restarts.
 
 ## Splitting the tree
@@ -54,9 +54,9 @@ Any split of domains over processes works, and the machine code does not change.
   process, so a lock can serialise them.
 
 ```console
-pc-a$ fsm run lab.py --bus nats://pc-c:4222 -d PSU -d TEMP
-pc-b$ fsm run lab.py --bus nats://pc-c:4222 -d DAQ
-pc-c$ fsm run lab.py --bus nats://pc-c:4222 -d LAB --ui
+pc-a$ labfsm run lab.py --bus nats://pc-c:4222 -d PSU -d TEMP
+pc-b$ labfsm run lab.py --bus nats://pc-c:4222 -d DAQ
+pc-c$ labfsm run lab.py --bus nats://pc-c:4222 -d LAB --ui
 ```
 
 ## deploy.yaml
@@ -68,7 +68,7 @@ PC:
 bus: nats://pc-c:4222
 hb_interval: 1.0
 
-domains:                 # domain -> host name; `fsm run` without --domain
+domains:                 # domain -> host name; `labfsm run` without --domain
   PSU: pc-a              # hosts the domains mapped to the PC it runs on
   TEMP: pc-a
   DAQ: pc-b
@@ -85,27 +85,27 @@ machines:                # constructor arguments, by full machine name
 ```
 
 ```console
-pc-a$ fsm run lab.py --config deploy.yaml
-pc-c$ fsm run lab.py --config deploy.yaml --ui
+pc-a$ labfsm run lab.py --config deploy.yaml
+pc-c$ labfsm run lab.py --config deploy.yaml --ui
 ```
 
 The full format is in the [configuration reference](../reference/configuration.md).
 
 ## As a service
 
-```ini title="/etc/systemd/system/fsm.service"
+```ini title="/etc/systemd/system/labfsm.service"
 [Unit]
-Description=fsm machines
+Description=labfsm machines
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=lab
 WorkingDirectory=/opt/lab
-ExecStart=/opt/lab/.venv/bin/fsm run lab.py --config deploy.yaml --ui
+ExecStart=/opt/lab/.venv/bin/labfsm run lab.py --config deploy.yaml --ui
 Restart=always
 RestartSec=2
-# fsm logs to stderr; journald keeps it
+# labfsm logs to stderr; journald keeps it
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
@@ -113,8 +113,8 @@ WantedBy=multi-user.target
 ```
 
 ```console
-$ sudo systemctl enable --now fsm
-$ journalctl -u fsm -f
+$ sudo systemctl enable --now labfsm
+$ journalctl -u labfsm -f
 ```
 
 `Restart=always` matters: a restarted process comes back with fresh machines in their
@@ -141,7 +141,7 @@ read them. Keep the PCs synchronised with NTP (to well under a second).
 
 ## Logging and monitoring
 
-- fsm logs to stderr through Python's `logging` (`fsm.*` loggers): every transition,
+- labfsm logs to stderr through Python's `logging` (`labfsm.*` loggers): every transition,
   command, rejection, DEAD/alive change and forced action, with the machine and the sender.
   `--log-level DEBUG` or `--debug` for more; `--debug` also warns when the event loop is
   blocked for more than 100 ms.
@@ -153,22 +153,22 @@ read them. Keep the PCs synchronised with NTP (to well under a second).
 
 Machines are defined by code, so an upgrade is: deploy the new code, restart the processes.
 Restart children before parents if a parent relies on a new child state. Messages between
-fsm versions are not guaranteed to be compatible: upgrade every PC together.
+labfsm versions are not guaranteed to be compatible: upgrade every PC together.
 
 ## Security
 
-fsm guards against **accidents**, not against people who mean harm. There is no
+labfsm guards against **accidents**, not against people who mean harm. There is no
 authentication: anyone who can reach the bus or the overview can operate the lab, under any
 user name they type. If that is not acceptable, put the lab on its own network (a VLAN, a
 separate switch, a firewall that only lets the operators' PCs in): that is the protection
-fsm relies on.
+labfsm relies on.
 
 Within the network, the guards are:
 
 - **ownership**: whoever took a machine is the only one who can command it. Each browser
   starts under its own name, `ui@<its address>`, so a colleague's browser cannot operate
   what yours took unless they deliberately type your name;
-- **a read-only overview**: `fsm run ... --ui --ui-read-only` shows everything but refuses
+- **a read-only overview**: `labfsm run ... --ui --ui-read-only` shows everything but refuses
   commands, setting writes and ownership changes, for a screen in the corridor or an
   office network. The local expert view on the PC itself is not affected;
 - **the local expert view** only listens on `127.0.0.1`; reach it through an SSH tunnel;
@@ -183,10 +183,10 @@ answers only to `127.0.0.1`, `localhost` and `::1`, which defeats DNS rebinding,
 requires the CSRF token its own pages carry.
 
 Behind a **reverse proxy** (TLS, a nicer name) that rewrites the `Host` header, the
-browser's `Origin` (`https://lab.example.org`) no longer matches what fsm sees. Allow it:
+browser's `Origin` (`https://lab.example.org`) no longer matches what labfsm sees. Allow it:
 
 ```console
-$ fsm run lab.py --ui --ui-host 127.0.0.1 --ui-origin https://lab.example.org
+$ labfsm run lab.py --ui --ui-host 127.0.0.1 --ui-origin https://lab.example.org
 ```
 
 or keep the original `Host` in the proxy (nginx: `proxy_set_header Host $host;`, plus the

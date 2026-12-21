@@ -71,7 +71,7 @@ A `Setting` has the options of a `Monitored`, plus:
 | `allowed_in` | states in which the setting may be written; refused otherwise |
 | `immediate` | `True`: written at once even while a command runs ([below](#adjusting-a-setting-while-a-command-runs)) |
 
-Whoever writes a setting — `await proxy.params.v_set.set(12)`, `fsm set PSU::PowerSupply.v_set 12`,
+Whoever writes a setting — `await proxy.params.v_set.set(12)`, `labfsm set PSU::PowerSupply.v_set 12`,
 the UI, a parent machine — the write goes to the machine's own process and runs as a
 command: in line with the others (behind a command that is running, unless the setting is
 `immediate`), never interrupted:
@@ -127,7 +127,7 @@ returns. `async` callbacks free the thread at every `await`.
 |---|---|
 | in the machine itself | `self.voltage` — the current value |
 | through a proxy or a handle | `psu.params.voltage.value`, `.quality`, `.error`, `.ts`, `.limits` |
-| command line | `fsm get PSU::PowerSupply` or `fsm get PSU::PowerSupply.voltage` |
+| command line | `labfsm get PSU::PowerSupply` or `labfsm get PSU::PowerSupply.voltage` |
 | UI | every panel; `<sm-value param="PSU::PowerSupply.voltage">` in HTML panels |
 
 **Quality** is one of:
@@ -172,7 +172,7 @@ Parameters are meant for a machine's *key* values. Arrays work, within limits:
   `self.frame` then decodes the value on each access, so read it sparingly.
 - **Rules** should test summary parameters (a maximum, a mean, a count), not the array.
 
-For images, waveforms and event data, keep the data out of fsm and publish a pointer:
+For images, waveforms and event data, keep the data out of labfsm and publish a pointer:
 
 ```python
 frame_max  = Monitored(float, every=0.5)       # a summary for rules and trends
@@ -193,5 +193,5 @@ runtime.on_parameter_change(lambda change: print(change.machine, change.param, c
 ## Names to avoid
 
 A parameter cannot use a name python-statemachine already uses on the class (`events`,
-`states`, `send`, `model`...). fsm refuses such a class at definition time with a clear
+`states`, `send`, `model`...). labfsm refuses such a class at definition time with a clear
 message — rename the parameter (`event_count`).

@@ -13,7 +13,7 @@ import msgpack
 import pytest
 from statemachine import State
 
-from fsm import (
+from labfsm import (
     DistributedStateMachine,
     DomainRuntime,
     Monitored,
@@ -21,8 +21,8 @@ from fsm import (
     Setting,
     Tree,
 )
-from fsm.messages import pack_value
-from fsm.transport.memory import MemoryBus
+from labfsm.messages import pack_value
+from labfsm.transport.memory import MemoryBus
 
 from .conftest import NatsServer
 from .helpers import eventually
@@ -90,7 +90,7 @@ async def env(request: pytest.FixtureRequest) -> AsyncIterator[Env]:
         e = Env(runtime, "memory", bus=bus)
     else:
         server: NatsServer = request.getfixturevalue("fresh_nats_server")
-        from fsm.transport.nats import NatsTransport
+        from labfsm.transport.nats import NatsTransport
 
         runtime = DomainRuntime(NatsTransport(server.url), [Cam, Wide], hb_interval=HB)
         e = Env(runtime, "nats", url=server.url)

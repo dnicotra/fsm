@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from fsm import cli
+from labfsm import cli
 
 
 def test_unit_symbols_and_tree_lines_degrade_to_ascii(monkeypatch: pytest.MonkeyPatch) -> None:

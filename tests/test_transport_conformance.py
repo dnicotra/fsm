@@ -6,8 +6,8 @@ import asyncio
 
 import pytest
 
-from fsm.errors import NoResponders, PayloadTooLarge, TransportTimeout
-from fsm.transport.base import KeyExists, subject_matches
+from labfsm.errors import NoResponders, PayloadTooLarge, TransportTimeout
+from labfsm.transport.base import KeyExists, subject_matches
 
 from .conftest import TransportFactory
 

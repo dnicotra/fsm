@@ -82,7 +82,7 @@ form.inline { display: inline; }
 tr.q-error td { background: #fef2f2; }
 .sm-proclog { font-size: 11px; max-height: 240px; overflow: auto; background: #f8fafc; padding: 6px; }
 
-/* read-only overview (fsm run --ui-read-only): controls shown greyed out, not usable */
+/* read-only overview (labfsm run --ui-read-only): controls shown greyed out, not usable */
 .sm-read-only main button, .sm-read-only main input, .sm-read-only main select,
 .sm-read-only #fsm-user { pointer-events: none; opacity: .45; }
 .sm-read-only .sm-top::after { content: "READ-ONLY"; font-size: .75rem; font-weight: 600;

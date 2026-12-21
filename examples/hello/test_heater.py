@@ -8,8 +8,8 @@ import pytest
 from heater import Heater
 from statemachine.exceptions import TransitionNotAllowed
 
-from fsm import SettingRejected
-from fsm.testing import TreeFactory
+from labfsm import SettingRejected
+from labfsm.testing import TreeFactory
 
 
 def test_plain_state_machine() -> None:

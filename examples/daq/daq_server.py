@@ -1,5 +1,5 @@
 """A stand-in for real data-acquisition software: a separate process that owns the data
-path. It knows nothing about fsm. It writes events straight to disk and offers a tiny
+path. It knows nothing about labfsm. It writes events straight to disk and offers a tiny
 control interface (one JSON line per request over TCP):
 
     {"cmd": "status"}                                  -> state, rate, events, file, ...
@@ -7,7 +7,7 @@ control interface (one JSON line per request over TCP):
     {"cmd": "start", "run": 42, "metadata": {...}}     -> RUNNING, writes run_000042.dat
     {"cmd": "stop"}                                    -> flushes, then READY
 
-Run it on its own (the fsm side is examples/daq/daq_machine.py):
+Run it on its own (the labfsm side is examples/daq/daq_machine.py):
 
     python examples/daq/daq_server.py --port 7531 --out /tmp/runs
 """

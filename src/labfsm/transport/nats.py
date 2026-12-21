@@ -45,7 +45,7 @@ from .base import (
 
 __all__ = ["NatsTransport"]
 
-log = logging.getLogger("fsm.transport.nats")
+log = logging.getLogger("labfsm.transport.nats")
 
 _CLOSED = (nerr.ConnectionClosedError, nerr.ConnectionDrainingError, nerr.OutboundBufferLimitError)
 
@@ -193,7 +193,7 @@ class NatsTransport(Transport):
         try:
             self._nc = await nats.connect(
                 self.url,
-                name=self.name or "fsm",
+                name=self.name or "labfsm",
                 allow_reconnect=True,
                 max_reconnect_attempts=-1,
                 reconnect_time_wait=self.reconnect_wait,

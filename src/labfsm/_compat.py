@@ -155,7 +155,7 @@ class _WhenBuilder:
 class DistState(State):
     """A ``State`` whose ``to``/``from_`` builders return :class:`WhenTransitionList`.
 
-    Users may import it as ``fsm.State``; plain ``statemachine.State``
+    Users may import it as ``labfsm.State``; plain ``statemachine.State``
     instances in a ``DistributedStateMachine`` body are converted automatically.
     """
 

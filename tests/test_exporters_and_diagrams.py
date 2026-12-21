@@ -8,10 +8,10 @@ from pathlib import Path
 
 import httpx
 
-from fsm import DomainRuntime
-from fsm.exporters import InfluxLineExporter, PrometheusExporter, influx_line
-from fsm.runtime import ParameterChange
-from fsm.transport.memory import MemoryBus
+from labfsm import DomainRuntime
+from labfsm.exporters import InfluxLineExporter, PrometheusExporter, influx_line
+from labfsm.runtime import ParameterChange
+from labfsm.transport.memory import MemoryBus
 
 from .conftest import LAB_FILE, ROOT
 from .helpers import eventually
@@ -58,7 +58,7 @@ async def test_exporters_on_a_running_lab() -> None:
 
 
 def _cmd(event: str):  # type: ignore[no-untyped-def]
-    from fsm.messages import CommandMsg
+    from labfsm.messages import CommandMsg
 
     return CommandMsg(machine="PSU::PowerSupply", event=event, sender="test")
 
@@ -66,7 +66,7 @@ def _cmd(event: str):  # type: ignore[no-untyped-def]
 def test_diagram_command(tmp_path: Path) -> None:
     def run(*args: str) -> str:
         proc = subprocess.run(
-            [sys.executable, "-m", "fsm.cli", "diagram", str(LAB_FILE), *args],
+            [sys.executable, "-m", "labfsm.cli", "diagram", str(LAB_FILE), *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -92,6 +92,6 @@ def test_diagram_command(tmp_path: Path) -> None:
 def test_doctest_examples() -> None:
     import doctest
 
-    from fsm import exporters
+    from labfsm import exporters
 
     assert doctest.testmod(exporters).failed == 0

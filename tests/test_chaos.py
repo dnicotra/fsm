@@ -24,9 +24,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from fsm import DistError, Tree
-from fsm.messages import SnapshotReply, SnapshotRequest, decode, encode
-from fsm.proxies import DEAD, UNKNOWN, RemoteMachine, rpc_subject
+from labfsm import DistError, Tree
+from labfsm.messages import SnapshotReply, SnapshotRequest, decode, encode
+from labfsm.proxies import DEAD, UNKNOWN, RemoteMachine, rpc_subject
 
 from .conftest import LAB_FILE, ROOT, NatsServer, _free_port
 
@@ -110,7 +110,7 @@ class Group:
         cmd = [
             sys.executable,
             "-m",
-            "fsm.cli",
+            "labfsm.cli",
             "run",
             str(LAB_FILE),
             "--bus",

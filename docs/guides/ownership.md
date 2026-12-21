@@ -2,7 +2,7 @@
 
 When one person runs a bench, anybody may press any button. When a lab is shared — a
 measurement running overnight, a colleague calibrating a channel, a script automating a
-scan — you want to know who is in control of what. fsm follows SMI++: users **take**
+scan — you want to know who is in control of what. labfsm follows SMI++: users **take**
 machines, ownership **flows down** the tree, and parts of the tree can be **excluded** or put
 in **manual** mode.
 
@@ -21,11 +21,11 @@ in **manual** mode.
 === "Command line"
 
     ```console
-    $ fsm take LAB::Measurement --as alice          # 600 s lease, not renewed
+    $ labfsm take LAB::Measurement --as alice          # 600 s lease, not renewed
     LAB::Measurement owned by alice for 600 s
-    $ fsm send LAB::Measurement configure --as alice
+    $ labfsm send LAB::Measurement configure --as alice
     ready
-    $ fsm release LAB::Measurement --as alice
+    $ labfsm release LAB::Measurement --as alice
     ```
 
 === "Web UI"
@@ -38,24 +38,24 @@ The rules:
 - An **unowned** machine accepts commands and setting writes from anyone.
 - An **owned** machine accepts them only from its owner; anyone else gets `NotOwner`.
 - Taking fails with `NotOwner` if somebody else already owns the machine — directly or
-  through a parent — unless you **force** it (`force=True`, `fsm take --force`, or the local
+  through a parent — unless you **force** it (`force=True`, `labfsm take --force`, or the local
   view). Forced takes are logged.
 - A lease is stored on the bus with a time-to-live. Python and the UI renew it while they
   run; if they crash, it **expires** (10 s by default) and the machine is free again.
-  `fsm take` writes a lease that is not renewed and lasts `--ttl` seconds.
+  `labfsm take` writes a lease that is not renewed and lasts `--ttl` seconds.
 
 ## Ownership flows down
 
 Owning a machine means owning its children (and their children...):
 
 ```console
-$ fsm take LAB::Measurement --as alice
-$ fsm tree
+$ labfsm take LAB::Measurement --as alice
+$ labfsm tree
 LAB::Measurement  ready  owner=alice
 ├─ PSU::PowerSupply  on  owner=alice
 ├─ TEMP::Chiller  stable  owner=alice
 ...
-$ fsm send PSU::PowerSupply switch_off --as bob
+$ labfsm send PSU::PowerSupply switch_off --as bob
 error: NotOwner: PSU::PowerSupply is owned by alice; bob may not send 'switch_off'
 ```
 
@@ -68,8 +68,8 @@ Peers are not affected: a `Peer` is someone else's machine.
 ## Excluding a child
 
 ```console
-$ fsm exclude LAB::Measurement HV::ch01
-$ fsm include LAB::Measurement HV::ch01
+$ labfsm exclude LAB::Measurement HV::ch01
+$ labfsm include LAB::Measurement HV::ch01
 ```
 
 or `await tree.exclude(parent, child)` / `tree.include(...)`. An excluded child:
@@ -87,8 +87,8 @@ debug the channel separately. Exclusions are reset when the parent's process res
 ## Manual mode
 
 ```console
-$ fsm manual HV::ch00 on
-$ fsm manual HV::ch00 off
+$ labfsm manual HV::ch00 on
+$ labfsm manual HV::ch00 off
 ```
 
 A machine in manual mode **ignores its parent's commands** — they are answered "ignored",
@@ -105,7 +105,7 @@ expert drives a device by hand without taking it out of the tree.
 ## Who is "the user"?
 
 There is no authentication: a user is a name. In Python it is `Tree(user=...)`, on the
-command line `--as` (or `FSM_USER`), in the UI the operator field. The default is
+command line `--as` (or `LABFSM_USER`), in the UI the operator field. The default is
 `user@hostname` for programs and `ui@<browser address>` for each browser, so two browsers
 on different PCs are two users. Ownership prevents accidents, not malice — keep the bus on
 a trusted network ([Deployment](deployment.md#security)).

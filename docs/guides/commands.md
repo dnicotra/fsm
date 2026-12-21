@@ -135,7 +135,7 @@ ramp_down = (ramping.to(off) | on.to(off)).interrupts()
 or, inside nested state bodies, with the function form:
 
 ```python
-from fsm import interrupts
+from labfsm import interrupts
 
 ramp_down = interrupts(ramping.to(off) | on.to(off))
 ```
@@ -164,7 +164,7 @@ interrupted = await hv.abort()        # True if a command was running
 ```
 
 ```console
-$ fsm abort HV::supply
+$ labfsm abort HV::supply
 HV::supply: interrupted
 ramping
 ```
@@ -214,7 +214,7 @@ async def after_ramp_up(self) -> None:
 - **Never swallow `CancelledError`.** An `except Exception:` is fine, since
   `CancelledError` is not an `Exception`. A bare `except:` or `except BaseException:` that
   does not re-raise keeps the callback running: the interruption then waits for it, and
-  after 1 s fsm logs "still running 1 s after being interrupted".
+  after 1 s labfsm logs "still running 1 s after being interrupted".
 - An interrupted `await self.run_blocking(...)` returns at once, but the driver call itself
   finishes in the worker thread. Driver calls cannot be cut short.
 
@@ -266,7 +266,7 @@ not follow**: the worker thread stays busy until the old callback returns, so th
 state's blocking callbacks (`on_enter_off()` zeroing the output) wait for it, and so do the
 readings. In the [ramp example](../examples/ramp.md#things-to-try) with `time.sleep()`, the
 supply keeps ramping up for a second and a half while it says `off`, and a trip fires only
-once the ramp is over. fsm logs "a blocking callback is still running in the worker thread"
+once the ramp is over. labfsm logs "a blocking callback is still running in the worker thread"
 when this happens. Use `fsm_sleep()`.
 
 Outside a command (in a reader, or without a runtime), `fsm_sleep()` is a plain sleep and
