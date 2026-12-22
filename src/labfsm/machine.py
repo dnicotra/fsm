@@ -292,8 +292,8 @@ def publish_param(
         machine: The machine that has the parameter.
         name: Parameter name.
         value: New value, already coerced to the parameter's type.
-        quality: ``"ok"``, ``"error"``, or ``"stale"`` (not polled in the current state).
-        error: Why the quality is not ``"ok"``, else ``None``.
+        quality: ``"ok"``, ``"error"``, or ``"inactive"`` (not polled in this state).
+        error: Error message when quality is ``"error"``, else ``None``.
         packed: ``value`` already encoded, if done.
         changed: Whether ``value`` differs from the last one, if already compared.
         large: Keep the value encoded only (``packed`` is then required).
@@ -314,7 +314,7 @@ def publish_param(
         )
         return True
     if host is not None:
-        host.sync_polling()  # a value assigned on entering a state is not marked stale after
+        host.sync_polling()  # a value assigned on entering a state is not marked inactive after
     param: Param[Any] = type(machine).fsm_params[name]
     st = param_state(machine, name)
     if changed is None:

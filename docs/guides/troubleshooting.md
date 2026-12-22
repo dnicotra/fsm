@@ -59,7 +59,7 @@ arrived (another user, a rule). Commands are always validated by the machine its
 
 - Is the machine in one of the transition's **source states**?
 - Is the predicate **true**, or *unknown*? Rules do not fire on stale information: a related
-  machine `UNKNOWN`, a parameter whose quality is `error` or `stale`. Check
+  machine `UNKNOWN`, a parameter whose quality is `error`, `inactive` or `stale`. Check
   `labfsm get MACHINE` for the qualities.
 - Is the related child **excluded**? Excluded children are ignored by rules (`is_()` is
   false for them).
@@ -101,7 +101,7 @@ predicate (a missing `~`).
   in `__init__`) is not polled.
 - Does its reader have an interval? A `Setting` is read back only with `every=` (or by an
   `@reads` method), and `every=None` means never.
-- Is it read only in some states (`polled_in`)? In the others its quality is `stale`.
+- Is it read only in some states (`polled_in`)? In the others its quality is `inactive`.
 
 "*has no reader: it is not polled*", in reply to a change of the poll interval, means the
 first.

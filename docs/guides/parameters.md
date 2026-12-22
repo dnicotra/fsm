@@ -75,16 +75,16 @@ temp = Monitored(float, unit="°C", every=1.0, polled_in=["found", "ready"])
 - On entering one of these states from another, the value is read **at once**, then every
   `every` seconds.
 - In the others `read_temp()` is not called. The parameter keeps its last value with quality
-  **`stale`**: comparisons on it are *unknown*, so no rule fires on an old value, and
+  **`inactive`**: comparisons on it are *unknown*, so no rule fires on an old value, and
   [`unreliable()`](rules.md#failing-safe-unreliable) is false, since nothing is wrong. A
   read that fails while polled still gives `error`.
-- After entering, the value stays `stale` until the first new reading: a rule never compares
+- After entering, the value stays `inactive` until the first new reading: a rule never compares
   the one from last time.
 - A read still running when the state changes is discarded, its failure included: switching
   a device off under its reader is not an error.
 - A value your code assigns (`self.temp = 0.0` in `on_enter_off`) is published with quality
   `ok` as usual. Assign it in an `on_enter_` or `after_` callback; earlier ones run before the
-  state changes, and leaving it then marks the value `stale`.
+  state changes, and leaving it then marks the value `inactive`.
 
 The names are checked when the class is defined; a compound state stands for all its
 substates. With `@reads`, `polled_in` goes on the decorator, like `every`. A `Setting` that is
@@ -218,12 +218,15 @@ returns. `async` callbacks free the thread at every `await`.
 `error`
 :   the reader is failing; the value is the last good one.
 
-`stale`
-:   the machine is DEAD or UNKNOWN, the value is still being fetched, or it is
-    [not polled](#polling-only-in-some-states) in the machine's state (`.error` says so); the
-    value is the last one seen.
+`inactive`
+:   the value is [not polled](#polling-only-in-some-states) in the machine's current state; it is
+    the last one read. Nothing is wrong.
 
-Rules see `error` and `stale` values as *unknown*, so they never act on them (see
+`stale`
+:   the machine is DEAD or UNKNOWN, or the value is still being fetched; the value is the
+    last one seen.
+
+Rules see `error`, `inactive` and `stale` values as *unknown*, so they never act on them (see
 [stale information](rules.md#stale-information)).
 
 ## Parameters in rules

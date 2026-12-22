@@ -37,7 +37,7 @@ at once with "no responders" instead of timing out.
 
 `ParamMsg`
 :   `machine`, `param`, `packed` (the value, msgpack-encoded), `seq`, `ts`, `quality`
-    (`ok`, `error`, or `stale`: not polled in the machine's state), `error`, `epoch`, `more`. The parameters updated by one
+    (`ok`, `error`, or `inactive`: not polled in the machine's state), `error`, `epoch`, `more`. The parameters updated by one
     `@reads` method are published one message each, with consecutive `seq`; `more` is true
     on all but the last, and a proxy applies them together when the last arrives.
 

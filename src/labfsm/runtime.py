@@ -99,7 +99,7 @@ class ParameterChange:
     value: Any
     """The new value."""
     quality: str
-    """``ok``, ``error``, or ``stale`` (not polled in the machine's state)."""
+    """``ok``, ``error``, or ``inactive`` (not polled in the machine's state)."""
     ts: float
     """Time of the change (Unix seconds)."""
     unit: str | None = None
@@ -1241,7 +1241,7 @@ class MachineHost:
         return coerced
 
     def _active_for_rules(self) -> set[str]:
-        """The active states, once the parameters not polled in them are marked stale."""
+        """The active states, once the parameters not polled in them are marked inactive."""
         self.sync_polling()
         return self.active
 
@@ -1264,20 +1264,19 @@ class MachineHost:
 
     def _mark_not_polled(self, reader: Reader) -> None:
         """The machine left the states in which ``reader`` is polled: what it read is now
-        ``stale``. Quality ``error`` goes too, since a reader that is not polled does not
+        ``inactive``. Quality ``error`` goes too, since a reader that is not polled does not
         fail. A setting keeps the value it was given."""
         machine = self.machine
         assert machine is not None
         if not self._pollable(reader):
             return
-        text = f"not polled in this state (polled in: {', '.join(reader.polled_in or ())})"
         with self._one_group():
             for name in reader.outputs:
                 st = param_state(machine, name)
-                if st.too_large or st.quality == "stale":
+                if st.too_large or st.quality == "inactive":
                     continue  # too large to be published in any state, or already marked
                 if not isinstance(self.cls.fsm_params[name], Setting):
-                    publish_param(machine, name, st.value, "stale", text, changed=True)
+                    publish_param(machine, name, st.value, "inactive", None, changed=True)
                 elif st.quality == "error":
                     publish_param(machine, name, st.value, "ok", None, changed=True)
 

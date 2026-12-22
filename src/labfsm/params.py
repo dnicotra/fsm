@@ -352,7 +352,7 @@ class Monitored(Param[T]):
 
     With ``polled_in`` the value is read only while the machine is in one of those states,
     at once on entering them. In the others it keeps its last value with quality
-    ``"stale"``: comparisons on it are unknown and ``unreliable()`` is false.
+    ``"inactive"``: comparisons on it are unknown and ``unreliable()`` is false.
     """
 
     kind = "monitored"

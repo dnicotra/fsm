@@ -94,7 +94,7 @@ $ labfsm get PSU::PowerSupply --json
 ```
 
 `events` are the events allowed in the current state that you can send; `automatic` the
-allowed ones that a rule fires (`--json` lists both in `allowed_events`). A value whose quality is not `ok` is followed by `[error]` or `[stale]`. Large lists are
+allowed ones that a rule fires (`--json` lists both in `allowed_events`). A value whose quality is not `ok` is followed by `[error]`, `[inactive]` or `[stale]`. Large lists are
 abbreviated (`<list 1000x1000>`). Events marked `.interrupts()` are listed as
 `ramp_down (interrupts)`.
 

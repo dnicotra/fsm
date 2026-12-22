@@ -124,9 +124,9 @@ explicit:
 
 - a machine is `DEAD` when its process stopped answering (that's a fact, not a guess);
 - it is `UNKNOWN` while its current state is being fetched;
-- a parameter has quality `stale` (its machine is DEAD or UNKNOWN, or it is
-  [not polled in the current state](parameters.md#polling-only-in-some-states)) or `error`
-  (its reader failed).
+- a parameter has quality `stale` (its machine is DEAD or UNKNOWN), `error` (its reader
+  failed) or `inactive`
+  ([not polled in the current state](parameters.md#polling-only-in-some-states)).
 
 Predicates use **three-valued logic**: on stale information an atom is neither true nor
 false but *unknown*, and

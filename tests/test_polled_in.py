@@ -56,7 +56,7 @@ async def test_polled_only_in_its_states(tree_factory: TreeFactory) -> None:
     machine: Any = tree.machine("BRD::Board")
     await tree.settle(quiet=0.1)
     assert machine.read_in == []
-    assert (board.params.temp.value, board.params.temp.quality) == (None, "stale")
+    assert (board.params.temp.value, board.params.temp.quality) == (None, "inactive")
 
     await board.send("find")
     await board.wait_param("temp", lambda v: v == 20.0)
@@ -66,14 +66,14 @@ async def test_polled_only_in_its_states(tree_factory: TreeFactory) -> None:
     await board.wait_param("temp", lambda v: v == 21.0)
 
     await board.send("lose")
-    await eventually(lambda: board.params.temp.quality == "stale")
+    await eventually(lambda: board.params.temp.quality == "inactive")
     n = len(machine.read_in)
     machine.reading = 22.0
     await tree.settle(quiet=0.1)
     assert len(machine.read_in) == n
     assert set(machine.read_in) == {"found", "ready"}
     assert board.params.temp.value == 21.0  # the last one read
-    assert board.params.temp.error == "not polled in this state (polled in: found, ready)"
+    assert board.params.temp.error is None  # nothing is wrong
 
     await board.send("find")
     await board.wait_param("temp", lambda v: v == 22.0)
@@ -139,7 +139,7 @@ async def test_rules_do_not_use_a_value_that_is_not_polled(tree_factory: TreeFac
     await oven.send("restart")
     await tree.settle(quiet=0.1)
     assert oven.state == "starting"  # not tripped by the 90 degrees read before
-    assert oven.params.temp.quality == "stale"
+    assert oven.params.temp.quality == "inactive"
     machine.gate.set()
     await oven.wait_param("temp", lambda v: v == 20.0)
     assert oven.state == "starting"
@@ -169,7 +169,7 @@ async def test_a_failing_reader_is_not_unreliable_elsewhere(tree_factory: TreeFa
     await parent.wait_for("blind")  # a failure in a polled state still counts
     assert Board.temp.unreliable().evaluate(machine) is True
     await board.send("lose")
-    await eventually(lambda: board.params.temp.quality == "stale")
+    await eventually(lambda: board.params.temp.quality == "inactive")
     await parent.send("ack")
     await tree.settle(quiet=0.1)
     assert parent.state == "fine"
@@ -213,7 +213,7 @@ async def test_a_read_that_spans_a_transition_is_discarded(
     await slow.send("switch_off")
     machine.gate.set()
     await tree.settle(quiet=0.1)
-    assert (slow.params.temp.value, slow.params.temp.quality) == (1.0, "stale")
+    assert (slow.params.temp.value, slow.params.temp.quality) == (1.0, "inactive")
     assert machine.temp == 1.0
     log = [r.message for r in tree.host("SLW::Slow").local_log]
     assert not any("switched off" in line for line in log)
@@ -251,7 +251,7 @@ async def test_no_read_while_entering_another_state(tree_factory: TreeFactory) -
 
 
 async def test_reads_outputs_and_settings(tree_factory: TreeFactory) -> None:
-    """The values of one ``@reads`` go stale together; a setting it reads back keeps its
+    """The values of one ``@reads`` go inactive together; a setting it reads back keeps its
     value, and what the reader's failure did to its quality is undone."""
 
     class Multi(DistributedStateMachine, domain="MUL"):
@@ -281,7 +281,7 @@ async def test_reads_outputs_and_settings(tree_factory: TreeFactory) -> None:
     machine: Any = tree.machine("MUL::Multi")
     host = tree.host("MUL::Multi")
     p = multi.params
-    assert (p.volts.quality, p.amps.quality, p.setpoint.quality) == ("stale", "stale", "ok")
+    assert (p.volts.quality, p.amps.quality, p.setpoint.quality) == ("inactive", "inactive", "ok")
     await multi.send("switch_on")  # the guard can use the setting although it is not polled
     await multi.wait_param("setpoint", lambda v: v == 5.5)
     machine.fail = True
@@ -295,8 +295,8 @@ async def test_reads_outputs_and_settings(tree_factory: TreeFactory) -> None:
     )[1]
     await multi.send("switch_off")
     await eventually(lambda: p.setpoint.quality == "ok")
-    assert (p.volts.value, p.volts.quality) == (5.0, "stale")
-    assert (p.amps.value, p.amps.quality) == (0.1, "stale")
+    assert (p.volts.value, p.volts.quality) == (5.0, "inactive")
+    assert (p.amps.value, p.amps.quality) == (0.1, "inactive")
     assert p.setpoint.value == 5.5
     assert [(m.param, m.more) for m in sent] == [
         ("volts", True),
@@ -334,11 +334,11 @@ async def test_start_state_forced_state_and_interval(tree_factory: TreeFactory) 
     machine: Any = tree.machine("RES::Resumed")
     assert (m.params.temp.value, m.params.temp.quality) == (1.0, "ok")  # no interval: not polled
     await m.control("set_poll", param="temp", every=0.02)
-    await eventually(lambda: m.params.temp.quality == "stale")
+    await eventually(lambda: m.params.temp.quality == "inactive")
     await m.control("force_state", state="found")
     await m.wait_param("temp", lambda v: v == 20.0)
     await m.control("force_state", state="absent")
-    await eventually(lambda: m.params.temp.quality == "stale")
+    await eventually(lambda: m.params.temp.quality == "inactive")
     assert set(machine.read_in) == {"found"}
 
 
@@ -365,12 +365,12 @@ async def test_compound_states(tree_factory: TreeFactory) -> None:
     m = await tree.get("NST::Nested")
     await m.send("power_on")
     await m.wait_param("n", lambda v: v == 1)
-    assert m.params.k.quality == "stale"
+    assert m.params.k.quality == "inactive"
     await m.send("heat")
     await m.wait_param("k", lambda v: v == 2)
     assert m.params.n.quality == "ok"
     await m.send("power_off")
-    await eventually(lambda: m.params.n.quality == m.params.k.quality == "stale")
+    await eventually(lambda: m.params.n.quality == m.params.k.quality == "inactive")
 
 
 def test_definition_errors() -> None:

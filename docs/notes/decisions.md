@@ -343,16 +343,15 @@ fetched one by one, and reads of different machines are independent.
 which it is polled. Returning early from the reader left the old value with quality `ok`, so
 rules acted on it; raising made `unreliable()` true, so protective rules tripped.
 
-Outside those states the quality is `stale`. A new quality was rejected: an older proxy
-refuses a message with a quality it does not know, so it would never synchronise with the
-machine, and its rules would silently stop. A live machine never published `stale` before, every
-version knows it, and rules already treat it as unknown. `unreliable()` now means quality
-`error` or a DEAD machine. In a watcher running an older version, `unreliable()` is true for such
-a value: it errs on the safe side.
+Outside those states the quality is `inactive`: unknown to comparisons, not `unreliable()`.
+Reusing `stale` was tried and rejected: it means that contact with the machine is lost, and one
+word for both would hide a real loss behind a normal condition, for people and for alerts. The
+price is a break on the bus: an older version refuses a message with a quality it does not know
+and shows the machine as DEAD, so every process must be upgraded first.
 
 The machine's state decides, not the timer: `MachineHost.sync_polling` runs after every
 transition, at every scheduler step, before every rule evaluation and before a parameter is
-updated. It marks the parameters stale in the same event-loop step, so no rule of the machine
+updated. It marks the parameters inactive in the same event-loop step, so no rule of the machine
 can see the new state with an old value. A read that spans a change of its gate is discarded, not
 cancelled: cancelling an `async` reader half-way could leave a reply unread on the
 instrument's connection.

@@ -15,7 +15,9 @@ from typing import Any, Literal, TypeVar
 import msgpack
 from pydantic import BaseModel, ConfigDict, Field
 
-Quality = Literal["ok", "stale", "error"]
+Quality = Literal["ok", "error", "inactive", "stale"]
+"""``inactive``: not polled in the machine's current state (``polled_in``). ``stale``: the
+machine is DEAD or UNKNOWN; set by the proxy, never published."""
 
 M = TypeVar("M", bound=BaseModel)
 

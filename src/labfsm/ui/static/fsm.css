@@ -44,7 +44,7 @@ body.sm-offline main { opacity: .6; }
 sm-value.big .sm-v { font-size: 26px; font-weight: 600; }
 sm-value.big { display: inline-flex; flex-direction: column; min-width: 110px; }
 sm-value.q-error .sm-v, sm-value.out-of-limits .sm-v { color: var(--err); }
-sm-value.q-stale .sm-v { color: var(--dead); font-style: italic; }
+sm-value.q-stale .sm-v, sm-value.q-inactive .sm-v { color: var(--dead); font-style: italic; }
 .sm-unit { color: var(--muted); }
 .sm-cur { color: var(--muted); margin-left: 6px; }
 .sm-buttons { display: inline-flex; gap: 6px; flex-wrap: wrap; }

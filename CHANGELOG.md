@@ -11,9 +11,9 @@
   instead of a made-up `UNREACHABLE` state.
 - **`polled_in=[...]`** (decision D24) on `Monitored`, `Setting` and `@reads`: poll only in
   these states, at once on entering them. In the others a monitored value keeps its last
-  value with quality `stale`, so rules do not act on it, and `unreliable()` is false. New field
-  `ParamMeta.polled_in`; older versions ignore it, but their `unreliable()` is true for a value
-  that is not polled.
+  value with the new quality `inactive`, so rules do not act on it, and `unreliable()` is
+  false. **Breaking on the bus**: a process running an older version shows a machine that
+  publishes this quality as DEAD; upgrade every process before using `polled_in`.
 - Polling is per reader: the poll statistics and the current interval moved from
   `ParamState` to `ReaderState` (`labfsm.readers.reader_state(machine, "read_x")`), and
   `ParamMeta.reader` names the method that feeds a parameter. `read_<name>` methods are

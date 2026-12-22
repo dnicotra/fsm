@@ -348,7 +348,9 @@
         const lim = meta && meta.limits;
         const out = lim && typeof pv.v === "number" && (pv.v < lim[0] || pv.v > lim[1]);
         this.className = "q-" + pv.q + (out ? " out-of-limits" : "");
-        this.title = pv.e ? pv.e : pv.q === "ok" ? "" : pv.q;
+        const polledIn = (meta && meta.polled_in) || [];
+        this.title = pv.e ? pv.e : pv.q === "ok" ? ""
+          : pv.q === "inactive" ? `not read in this state (read in: ${polledIn.join(", ")})` : pv.q;
         this.dataset.value = pv.v;
       });
     }

@@ -46,9 +46,9 @@ class Predicate(FunctionLike):
     """Condition over a machine instance, in three-valued (Kleene) logic.
 
     :meth:`evaluate` returns ``True``, ``False`` or ``None`` (unknown: the information it
-    needs is stale — a relationship ``UNKNOWN``, a parameter with quality ``stale`` or
-    ``error``). ``|``, ``&`` and ``~`` follow Kleene logic, so ``~p`` is unknown when ``p``
-    is. Rules fire, and guards pass, only on a definite ``True``.
+    needs is stale — a relationship ``UNKNOWN``, a parameter with quality ``stale``,
+    ``error`` or ``inactive``). ``|``, ``&`` and ``~`` follow Kleene logic, so ``~p`` is
+    unknown when ``p`` is. Rules fire, and guards pass, only on a definite ``True``.
     """
 
     def __init__(self) -> None:
@@ -518,7 +518,7 @@ class ParamPredicates:
 
     def _unreliable(self, machine: Any) -> Truth:
         _, quality, _ = self._read(machine)
-        return quality == "error"  # "stale": not polled in this state, nothing is wrong
+        return quality not in ("ok", "inactive")
 
 
 class OwnParamRef(ParamPredicates):
