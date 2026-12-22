@@ -18,6 +18,8 @@
 - Every public function, method and constructor of the Python API now has a docstring
   that documents each of its arguments, so the Python API reference
   lists them all. `labfsm run --log-level` gained its help text.
+- Fixed in the web UI: a button stayed greyed out after triggering a transition of a state
+  to itself (`<sm-buttons>`), or after an event that failed (`<sm-button>`).
 
 ## 1.0.0 — 2026-12-21
 

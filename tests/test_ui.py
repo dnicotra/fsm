@@ -344,6 +344,63 @@ async def test_browser_buttons_and_inputs(ui: UIServers) -> None:
             await browser.close()
 
 
+async def test_browser_buttons_stay_usable_when_the_state_does_not_change(tmp_path: Path) -> None:
+    """After a self-transition or a failed event the same events are allowed, so the buttons
+    are not rebuilt: they must be enabled again when the reply arrives."""
+    pw = pytest.importorskip("playwright.async_api")
+
+    class Counter(DistributedStateMachine, domain="D"):
+        idle = State(initial=True)
+        again = idle.to.itself()
+        broken = idle.to.itself()
+
+        runs = 0
+
+        def on_again(self) -> None:
+            self.runs += 1
+
+        def before_broken(self) -> None:
+            raise RuntimeError("does not work")
+
+    (tmp_path / "overview.html").write_text(
+        '<sm-buttons machine="D::Counter"></sm-buttons>'
+        '<sm-button machine="D::Counter" event="again">again</sm-button>'
+        '<sm-button machine="D::Counter" event="broken">broken</sm-button>'
+    )
+    runtime = DomainRuntime(MemoryBus().transport(), [Counter], hb_interval=0.2)
+    await runtime.start()
+    servers = await serve_ui(runtime, "127.0.0.1", _free_port(), _free_port(), tmp_path)
+    try:
+        async with pw.async_playwright() as p:
+            browser = await launch_browser(p)
+            page = await browser.new_page()
+            page.set_default_timeout(5000)
+            try:
+                await page.goto(base(servers) + "/")
+                machine = runtime.hosts["D::Counter"].machine
+                runs = 0
+                for selector in (
+                    "sm-buttons button[data-event=again]",
+                    "sm-button[event=again] button",
+                ):
+                    for _ in range(3):  # a click waits until the button is enabled
+                        await page.click(selector)
+                        runs += 1
+                        await eventually(lambda n=runs: machine.runs == n)  # type: ignore[misc]
+                for parent, button in (
+                    ("sm-buttons", "button[data-event=broken]"),
+                    ("sm-button[event=broken]", "button"),
+                ):
+                    await page.click(f"{parent} {button}")
+                    await page.locator(f"{parent} > .sm-err").wait_for()
+                    await page.click(f"{parent} {button}")
+            finally:
+                await browser.close()
+    finally:
+        await servers.stop()
+        await runtime.stop()
+
+
 async def test_browser_local_view_actions(ui: UIServers) -> None:
     """The local page's forms send its CSRF token (htmx ``hx-headers``) and its panels'
     WebSocket is same-origin: the cross-site protection lets the page itself through."""

@@ -439,6 +439,7 @@
     setup() {
       const name = this.getAttribute("machine");
       const event = this.getAttribute("event");
+      const update = (m) => { this.button.disabled = !((m && m.allowed) || []).includes(event); };
       if (!this.button) {
         this.button = el("button", { class: "sm-event" });
         this.button.append(...this.childNodes);
@@ -447,9 +448,11 @@
         this.button.addEventListener("click", async () => {
           this.button.disabled = true;
           try { await client.send(name, event); this.flash(null); } catch (e) { this.flash(e); }
+          // a refused or failed event may not change the state, so no update would follow
+          update(client.machines.get(name));
         });
       }
-      this.watch(name, (m) => { this.button.disabled = !(m.allowed || []).includes(event); });
+      this.watch(name, update);
     }
   }
 
@@ -471,7 +474,9 @@
           const b = el("button", { class: cls, "data-event": ev, text: ev.replace(/_/g, " ") });
           b.addEventListener("click", async () => {
             b.disabled = true;
-            try { await client.send(name, ev); this.flash(null); } catch (e) { b.disabled = false; this.flash(e); }
+            try { await client.send(name, ev); this.flash(null); } catch (e) { this.flash(e); }
+            // the buttons are not rebuilt if the same events are allowed (a self-transition)
+            b.disabled = false;
           });
           return b;
         });
