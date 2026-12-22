@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **`@reads(...)`** (decision D23): one method reads several parameters, for hardware calls
+  that yield several values. If it raises, all of them get quality `error`; a value that does
+  not convert affects only its own parameter; all are updated together. Class definitions
+  with a parameter that has two readers, or `every` on a parameter read by `@reads`, are
+  refused.
+- Polling is per reader: the poll statistics and the current interval moved from
+  `ParamState` to `ReaderState` (`labfsm.readers.reader_state(machine, "read_x")`), and
+  `ParamMeta.reader` names the method that feeds a parameter. `read_<name>` methods are
+  found when the class is defined; one that exists only on the instance is no longer polled.
+- Changing the poll interval of a parameter that has no reader is refused
+  (`CommandRejected`); it used to be accepted without effect.
 - Every public function, method and constructor of the Python API now has a docstring
   that documents each of its arguments, so the Python API reference
   lists them all. `labfsm run --log-level` gained its help text.

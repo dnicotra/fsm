@@ -6,7 +6,7 @@ Generated from the source. Everything most programs need is importable from `lab
 from labfsm import (
     DistributedStateMachine, State, instance,          # machines
     Child, Children, Peer,                             # relationships
-    Monitored, Setting,                                # parameters
+    Monitored, Setting, reads,                         # parameters
     predicate, when, interrupts,                       # rules
     Tree, MachineHandle, DomainRuntime,                # running
     DEAD, UNKNOWN,                                     # pseudo-states
@@ -55,6 +55,8 @@ from labfsm import (
 ::: labfsm.Setting
     options:
       members: [validate]
+
+::: labfsm.reads
 
 ::: labfsm.params.Param
     options:

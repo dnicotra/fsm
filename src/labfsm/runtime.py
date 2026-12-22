@@ -1,4 +1,4 @@
-"""The domain runtime: hosts machines, polls parameters, serves commands and snapshots,
+"""The domain runtime: hosts machines, polls their readers, serves commands and snapshots,
 publishes heartbeats, and runs blocking driver calls in worker threads.
 
 Each hosted machine has a :class:`MachineHost` with:
@@ -56,6 +56,7 @@ from .messages import (
     CommandReply,
     Heartbeat,
     MachineMeta,
+    ParamMeta,
     ParamMsg,
     ParamReply,
     ParamRequest,
@@ -70,8 +71,9 @@ from .messages import (
     pack_value,
     unpack_value,
 )
-from .params import Setting, param_state
+from .params import Param, Setting, param_state
 from .proxies import Directory, RemoteMachine, rpc_subject, split_name, subject_base
+from .readers import Reader, reader_of, reader_state
 from .rules import Rule, RuleEngine
 from .worker import WorkerThread
 
@@ -158,6 +160,19 @@ class _Transition:
     """Who caused it: the command's sender, or ``"rule"``. Recorded when the transition
     happens, because the state may be published by the scheduler before the action that
     caused it has ended."""
+
+
+@dataclass
+class _Checked:
+    """One output of a read, ready to publish: its new value, or why it has none."""
+
+    param: str
+    value: Any = None
+    changed: bool = False
+    packed: bytes | None = None
+    large: bool = False
+    """The value is kept encoded only (``packed``)."""
+    error: str | None = None
 
 
 class _TransitionListener:
@@ -247,8 +262,8 @@ class MachineHost:
         self._tasks.append(loop.create_task(self._worker(), name=f"fsm-worker-{self.name}"))
         self._tasks.append(loop.create_task(self._drain_outbox(), name=f"fsm-out-{self.name}"))
         self._publish_state(force=True)
-        for name in self.cls.fsm_params:
-            self._start_poll(name)
+        for reader in self.cls.fsm_readers.values():
+            self._start_poll(reader)
         self.started = True
         how = "resumed by fsm_resume()" if self.resumed else "initial state"
         self.log("info", f"started in state {self.machine.state_name} ({how})")
@@ -1126,87 +1141,120 @@ class MachineHost:
             return None
         return coerced
 
-    def _start_poll(self, name: str) -> None:
+    def _start_poll(self, reader: Reader) -> None:
         assert self.machine is not None
-        old = self._poll_tasks.pop(name, None)
+        old = self._poll_tasks.pop(reader.name, None)
         if old is not None:
             old.cancel()
-        if getattr(self.machine, f"read_{name}", None) is None:
+        if getattr(self.machine, reader.name, None) is None:  # e.g. set to None in __init__
             return
-        if param_state(self.machine, name).every is None:
+        if reader_state(self.machine, reader.name).every is None:
             return
-        self._poll_tasks[name] = asyncio.get_running_loop().create_task(
-            self._poll(name), name=f"fsm-poll-{self.name}.{name}"
+        self._poll_tasks[reader.name] = asyncio.get_running_loop().create_task(
+            self._poll(reader), name=f"fsm-poll-{self.name}.{reader.name}"
         )
 
-    async def _poll(self, name: str) -> None:
+    async def _poll(self, reader: Reader) -> None:
         assert self.machine is not None
         machine = self.machine
-        param = self.cls.fsm_params[name]
-        reader = getattr(machine, f"read_{name}")
-        st = param_state(machine, name)
+        read = reader.bind(machine)
+        st = reader_state(machine, reader.name)
         while True:
             every = st.every
             if every is None:
                 return
             t0 = time.monotonic()
-
-            def prepare(raw: Any) -> tuple[Any, bool, bytes | None, bool]:
-                # Validation, encoding and change detection: O(size) work, done in the
-                # worker thread (chunked, so the event loop keeps running). A large value
-                # is then kept encoded only: no big Python structure for the event loop to
-                # free or for the garbage collector to scan.
-                stale = st.too_large or st.quality != "ok" or st.error is not None
-                streamed = param.coerce_pack(raw) if raw is not None else None
-                if streamed is not None:  # large list: validated and encoded in chunks
-                    if len(streamed) > LARGE_VALUE:
-                        return None, stale or streamed != st.packed, streamed, True
-                    value = unpack_value(streamed)
-                    return value, stale or param.changed(st.value, value), streamed, False
-                value = param.coerce(raw)
-                packed = None if value is None else pack_value(value)
-                if packed is not None and len(packed) > LARGE_VALUE:
-                    changed = stale or packed != st.packed
-                    if value is not raw:
-                        dispose_value(value)
-                    return None, changed, packed, True
-                return value, stale or param.changed(st.value, value), packed, False
-
             try:
-                if inspect.iscoroutinefunction(reader):
-                    raw = await reader()
-                    if looks_large(raw):
-                        result = await self.run_blocking(functools.partial(prepare, raw))
+                if inspect.iscoroutinefunction(read):
+                    values = reader.unpack(await read())
+                    if any(looks_large(v) for v in values.values()):
+                        results = await self.run_blocking(
+                            functools.partial(self._check_outputs, values)
+                        )
                     else:
-                        result = prepare(raw)
+                        results = self._check_outputs(values)
                 else:
-                    result = await self.run_blocking(lambda: prepare(reader()))
-                value, changed, packed, large = result
-                if changed:
-                    publish_param(
-                        machine,
-                        name,
-                        value,
-                        "ok",
-                        None,
-                        packed=packed,
-                        changed=True,
-                        large=large,
+                    results = await self.run_blocking(
+                        lambda: self._check_outputs(reader.unpack(read()))
                     )
             except asyncio.CancelledError:
                 raise
             except Exception as err:
-                st.errors += 1
                 text = f"{type(err).__name__}: {err}"
-                if st.error != text:
-                    self.log("warning", f"read_{name} failed: {text}")
-                publish_param(machine, name, st.value, "error", text)
+                results = [_Checked(name, error=text) for name in reader.outputs]
+            self._publish_outputs(reader, results)
             st.polls += 1
+            if any(r.error is not None for r in results):
+                st.errors += 1
             st.last_poll_duration = time.monotonic() - t0
             await asyncio.sleep(max(0.0, every - st.last_poll_duration))
 
+    def _check_outputs(self, values: dict[str, Any]) -> list[_Checked]:
+        """Validate, encode and compare each value of a read; one that fails does not affect
+        the others. O(size) work: large values are processed in the worker thread."""
+        results = []
+        for name, raw in values.items():
+            try:
+                results.append(self._check_output(name, raw))
+            except Exception as err:
+                results.append(_Checked(name, error=f"{type(err).__name__}: {err}"))
+        return results
+
+    def _check_output(self, name: str, raw: Any) -> _Checked:
+        # Chunked, so the event loop keeps running. A large value is then kept encoded only:
+        # no big Python structure for the event loop to free or for the garbage collector
+        # to scan.
+        param = self.cls.fsm_params[name]
+        st = param_state(self.machine, name)
+        stale = st.too_large or st.quality != "ok" or st.error is not None
+        streamed = param.coerce_pack(raw) if raw is not None else None
+        if streamed is not None:  # large list: validated and encoded in chunks
+            if len(streamed) > LARGE_VALUE:
+                return _Checked(name, None, stale or streamed != st.packed, streamed, True)
+            value = unpack_value(streamed)
+            return _Checked(name, value, stale or param.changed(st.value, value), streamed)
+        value = param.coerce(raw)
+        packed = None if value is None else pack_value(value)
+        if packed is not None and len(packed) > LARGE_VALUE:
+            changed = stale or packed != st.packed
+            if value is not raw:
+                dispose_value(value)
+            return _Checked(name, None, changed, packed, True)
+        return _Checked(name, value, stale or param.changed(st.value, value), packed)
+
+    def _publish_outputs(self, reader: Reader, results: list[_Checked]) -> None:
+        """Publish the outputs of one read. Never awaits: rules are evaluated by another
+        task, so they see all of them updated or none."""
+        machine = self.machine
+        failures = {
+            r.error: None
+            for r in results
+            if r.error is not None and r.error != param_state(machine, r.param).error
+        }
+        for text in failures:
+            self.log("warning", f"{reader.name} failed: {text}")
+        for r in results:
+            if r.error is not None:
+                value = param_state(machine, r.param).value  # the last good one
+                publish_param(machine, r.param, value, "error", r.error)
+            elif r.changed:
+                publish_param(
+                    machine,
+                    r.param,
+                    r.value,
+                    "ok",
+                    None,
+                    packed=r.packed,
+                    changed=True,
+                    large=r.large,
+                )
+
     def set_poll_interval(self, name: str, every: float | None) -> None:
-        """Change a parameter's poll interval at runtime (expert action).
+        """Change at runtime how often a parameter is read (expert action).
+
+        The interval is that of the parameter's reader, so it changes for every parameter
+        read by the same :func:`~labfsm.reads` method. Raises
+        :class:`~labfsm.errors.CommandRejected` for a parameter without a reader.
 
         Args:
             name: Parameter name.
@@ -1215,9 +1263,16 @@ class MachineHost:
         assert self.machine is not None
         if name not in self.cls.fsm_params:
             raise CommandRejected(f"{self.name} has no parameter {name!r}")
-        param_state(self.machine, name).every = every
-        self.log("info", f"poll interval of {name} set to {every}")
-        self._start_poll(name)
+        reader = reader_of(self.cls, name)
+        if reader is None:
+            raise CommandRejected(f"{self.name}.{name} has no reader: it is not polled")
+        reader_state(self.machine, reader.name).every = every
+        self.log(
+            "info",
+            f"poll interval of {name} set to {every} "
+            f"(reader {reader.name}: {', '.join(reader.outputs)})",
+        )
+        self._start_poll(reader)
 
     # -- control actions ------------------------------------------------------------------
 
@@ -1334,6 +1389,15 @@ def _state_value(machine: DistributedStateMachine, state_id: str) -> Any:
     raise KeyError(state_id)
 
 
+def _param_meta(cls: type[DistributedStateMachine], param: Param[Any]) -> ParamMeta:
+    """Static description of a parameter, with the reader that feeds it."""
+    meta = param.meta()
+    reader = reader_of(cls, param.name)
+    if reader is not None:
+        meta.reader, meta.every = reader.name, reader.every
+    return meta
+
+
 def build_meta(
     name: str, machine: DistributedStateMachine | type[DistributedStateMachine]
 ) -> MachineMeta:
@@ -1374,7 +1438,7 @@ def build_meta(
         peers=[
             n for rel in cls.fsm_relationships.values() if rel.kind == "peer" for n in rel.names
         ],
-        params=[p.meta() for p in cls.fsm_params.values()],
+        params=[_param_meta(cls, p) for p in cls.fsm_params.values()],
         panel=panel,
     )
 

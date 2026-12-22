@@ -32,7 +32,7 @@ worker thread**, never on the event loop:
 
 | your code | where it runs |
 |---|---|
-| `read_x()`, `write_x(value)` | the worker thread (or the event loop if `async def`) |
+| `read_x()`, `@reads` methods, `write_x(value)` | the worker thread (or the event loop if `async def`) |
 | plain callbacks: `on_switch_on`, `on_enter_off`, `before_*`, `after_*`... | the worker thread |
 | `async def` callbacks | the event loop — use `await self.run_blocking(fn, *args)` for blocking calls |
 | guards (`cond=` methods) | the event loop, inline: keep them fast and non-blocking |

@@ -148,7 +148,7 @@ wrong, and actions that are deliberately not on the overview:
 ![The local expert view](../assets/screenshots/ui-local.png){ .screenshot }
 
 - per parameter: value, quality, poll period, last poll duration, polls and errors, the last
-  error message;
+  error message (parameters read by one `@reads` method share its period and counts);
 - rule errors (including halted automatic transitions), the command running and the number
   waiting, owner, manual mode and exclusions;
 - the machine's recent log;

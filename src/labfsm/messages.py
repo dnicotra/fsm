@@ -43,6 +43,10 @@ class ParamMeta(BaseModel):
     choices: list[Any] | None = None
     allowed_in: list[str] | None = None
     every: float | None = None
+    """Declared polling period (of ``reader``, if there is one)."""
+    reader: str | None = None
+    """Name of the method that reads the parameter; parameters read by the same call share
+    it (``None``: the parameter has no reader)."""
     immediate: bool = False
     """A setting written at once, without waiting for a running command."""
 

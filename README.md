@@ -134,8 +134,9 @@ $ python examples/lab/drive.py nats://127.0.0.1:4222    # against the processes 
 - **Interruptible commands**: a long command doesn't freeze its machine. Rules keep
   running and interrupt it (a trip in the middle of a ramp), `stop = (...).interrupts()`
   doesn't wait in line, and `abort` cuts it short.
-- **Parameters belong to machines**: `Monitored` (polled), `Setting` (validated writes),
-  with units, limits and a quality (`ok`, `stale`, `error`) that rules take into account.
+- **Parameters belong to machines**: `Monitored` (polled from `read_x()`, or several per
+  hardware call with `@reads`), `Setting` (validated writes), with units, limits and a
+  quality (`ok`, `stale`, `error`) that rules take into account.
 - **Real hardware**: blocking drivers run in one worker thread per machine;
   `fsm_resume()` picks up the hardware's state after a restart, `fsm_shutdown()` leaves it
   safe on a normal stop.

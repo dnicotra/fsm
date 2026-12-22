@@ -2,7 +2,7 @@
 
 A ``DistributedStateMachine`` *is* a python-statemachine ``StateMachine``: without a
 runtime it behaves exactly like one. Hosted by a runtime it additionally publishes its
-state and parameters, polls ``read_*`` methods, serves commands, evaluates ``.when()``
+state and parameters, polls its readers (``read_*`` methods), serves commands, evaluates ``.when()``
 rules, and runs synchronous action callbacks in its own worker thread.
 """
 
@@ -39,6 +39,7 @@ from .proxies import (
     PeerProxy,
     Relationship,
 )
+from .readers import Reader, collect_readers
 from .rules import Rule
 
 if TYPE_CHECKING:
@@ -347,7 +348,7 @@ _RESERVED_EVENT_NAMES = ("prepare",)
 
 class DistributedMeta(StateMachineMetaclass):
     """Metaclass: accepts ``domain=``/``name=`` keywords, enables ``.when()`` and collects
-    parameters, relationships and rules."""
+    parameters, their readers, relationships and rules."""
 
     @classmethod
     def __prepare__(
@@ -379,7 +380,7 @@ class DistributedMeta(StateMachineMetaclass):
     def __init__(
         cls, cls_name: str, bases: tuple[type, ...], namespace: dict[str, Any], /, **kwargs: Any
     ) -> None:
-        """Collect the class's parameters, relationships and rules, and register it.
+        """Collect the class's parameters, readers, relationships and rules, and register it.
 
         Args:
             cls_name: Name of the class being defined.
@@ -431,6 +432,7 @@ class DistributedMeta(StateMachineMetaclass):
                     f"{name}.{attr}: the name is used by python-statemachine; rename it"
                 )
         cls.fsm_params = params
+        cls.fsm_readers = collect_readers(cls, params)
         cls.fsm_relationships = rels
         cls.fsm_rules = rules
         cls.fsm_interrupting = frozenset(interrupting)
@@ -445,7 +447,8 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
         name: default instance name (default: the class name). The full name is
             ``"DOMAIN::name"``.
 
-    Conventions: a :class:`~labfsm.Monitored` ``x`` is read by ``read_x()``; a
+    Conventions: a :class:`~labfsm.Monitored` ``x`` is read by ``read_x()``, or together
+    with others by a method decorated with :func:`~labfsm.reads`; a
     :class:`~labfsm.Setting` ``x`` is written by ``write_x(value)``. Synchronous
     callbacks, readers and writers run in the machine's worker thread when hosted.
     """
@@ -453,6 +456,8 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     fsm_domain: ClassVar[str | None] = None
     fsm_basename: ClassVar[str] = ""
     fsm_params: ClassVar[dict[str, Param[Any]]] = {}
+    fsm_readers: ClassVar[dict[str, Reader]] = {}
+    """The methods polled to read the parameters, by name."""
     fsm_relationships: ClassVar[dict[str, Relationship]] = {}
     fsm_rules: ClassVar[list[Rule]] = []
     fsm_interrupting: ClassVar[frozenset[str]] = frozenset()

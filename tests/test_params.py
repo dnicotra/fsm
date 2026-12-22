@@ -130,12 +130,12 @@ async def test_computed_parameter_and_poll_interval(tree_factory: TreeFactory) -
     assert machine.computed == 3.5  # type: ignore[attr-defined]
     host = tree.host("PSU::Supply")
     await psu.control("set_poll", param="voltage", every=None)
-    polls = host.machine.__dict__["_fsm_params"]["voltage"].polls  # type: ignore[union-attr]
+    polls = host.machine.__dict__["_fsm_readers"]["read_voltage"].polls  # type: ignore[union-attr]
     await tree.settle(quiet=0.1)
-    assert host.machine.__dict__["_fsm_params"]["voltage"].polls == polls  # type: ignore[union-attr]
+    assert host.machine.__dict__["_fsm_readers"]["read_voltage"].polls == polls  # type: ignore[union-attr]
     await psu.control("set_poll", param="voltage", every=0.01)
     await eventually(
-        lambda: host.machine.__dict__["_fsm_params"]["voltage"].polls > polls + 3  # type: ignore[union-attr]
+        lambda: host.machine.__dict__["_fsm_readers"]["read_voltage"].polls > polls + 3  # type: ignore[union-attr]
     )
 
 

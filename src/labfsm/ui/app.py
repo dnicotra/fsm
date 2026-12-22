@@ -552,6 +552,7 @@ def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] 
 
     def expert_info() -> list[dict[str, Any]]:
         from ..params import param_state
+        from ..readers import ReaderState, reader_of, reader_state
 
         rt = bridge.runtime
         out: list[dict[str, Any]] = []
@@ -564,6 +565,8 @@ def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] 
             params = []
             for pname in host.cls.fsm_params:
                 st = param_state(machine, pname)
+                reader = reader_of(host.cls, pname)
+                stats = ReaderState() if reader is None else reader_state(machine, reader.name)
                 params.append(
                     {
                         "name": pname,
@@ -574,13 +577,13 @@ def create_app(bridge: UIBridge, *, local: bool, allowed_origins: Sequence[str] 
                         else short_repr(st.value),
                         "quality": st.quality,
                         "error": st.error,
-                        "every": st.every,
-                        "polls": st.polls,
-                        "errors": st.errors,
+                        "every": stats.every,
+                        "polls": stats.polls,
+                        "errors": stats.errors,
                         "duration": None
-                        if st.last_poll_duration is None
-                        else round(st.last_poll_duration * 1000, 1),
-                        "has_reader": hasattr(machine, f"read_{pname}"),
+                        if stats.last_poll_duration is None
+                        else round(stats.last_poll_duration * 1000, 1),
+                        "has_reader": reader is not None,
                     }
                 )
             out.append(

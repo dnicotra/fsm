@@ -26,6 +26,7 @@ from .errors import (
 from .machine import DistributedStateMachine, MachineSpec, instance, registry
 from .params import Monitored, Setting
 from .proxies import DEAD, UNKNOWN, Child, Children, MachineHandle, Peer
+from .readers import reads
 from .rules import Lambda as predicate
 from .rules import Predicate
 from .runtime import DomainRuntime, ParameterChange
@@ -65,6 +66,7 @@ __all__ = [
     "instance",
     "interrupts",
     "predicate",
+    "reads",
     "registry",
     "when",
 ]

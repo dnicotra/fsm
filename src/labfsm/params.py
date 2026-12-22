@@ -2,7 +2,8 @@
 
 Parameters are class-level descriptors. On an instance, ``self.voltage`` returns the
 current value; assigning ``self.voltage = 3.2`` publishes a new value (useful for machines
-that compute a value instead of reading it). The runtime polls ``read_<name>()`` and calls
+that compute a value instead of reading it). The runtime polls ``read_<name>()``, or a method
+that reads several parameters at once (:func:`labfsm.reads`), and calls
 ``write_<name>(value)``; synchronous readers and writers run in the machine's thread.
 """
 
@@ -12,7 +13,8 @@ import enum
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, get_args, get_origin
+from types import EllipsisType
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, get_args, get_origin
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -36,10 +38,6 @@ class ParamState:
     quality: Quality = "ok"
     ts: float = 0.0
     error: str | None = None
-    every: float | None = None
-    last_poll_duration: float | None = None
-    polls: int = 0
-    errors: int = 0
     history: list[str] = field(default_factory=list)
     packed: bytes | None = None
     """Encoded form of ``value`` as last published (``None``: not encoded yet)."""
@@ -81,7 +79,7 @@ def param_state(machine: Any, name: str) -> ParamState:
     st = store.get(name)
     if st is None:
         param = type(machine).fsm_params[name]
-        st = ParamState(value=param.default, every=param.every, ts=time.time())
+        st = ParamState(value=param.default, ts=time.time())
         store[name] = st
     return st
 
@@ -90,6 +88,8 @@ class Param(ParamPredicates, Generic[T]):
     """Base class of machine parameters."""
 
     kind: Literal["monitored", "setting"] = "monitored"
+    default_every: ClassVar[float | None] = None
+    """Polling period when ``every`` is not declared."""
 
     def __init__(
         self,
@@ -98,7 +98,7 @@ class Param(ParamPredicates, Generic[T]):
         unit: str | None = None,
         description: str | None = None,
         limits: tuple[float, float] | None = None,
-        every: float | None = None,
+        every: float | EllipsisType | None = ...,
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
@@ -110,7 +110,9 @@ class Param(ParamPredicates, Generic[T]):
             description: Text shown in UIs.
             limits: ``(low, high)`` normal range, not enforced: UIs show the value red
                 outside it and :meth:`outside_limits` tests it.
-            every: Polling period in seconds (``None``: not polled).
+            every: Polling period of ``read_<name>()`` in seconds (``None``: not polled).
+                Not allowed on a parameter read by a :func:`~labfsm.reads` method, which
+                has its own.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first read or write.
         """
@@ -118,7 +120,8 @@ class Param(ParamPredicates, Generic[T]):
         self.unit = unit
         self.description = description
         self.limits = limits
-        self.every = every
+        self.every_declared = not isinstance(every, EllipsisType)
+        self.every = self.default_every if isinstance(every, EllipsisType) else every
         self.deadband = deadband
         self.default = default
         self.name = ""
@@ -322,10 +325,16 @@ class Monitored(Param[T]):
     """A value read by polling ``read_<name>()`` every ``every`` seconds.
 
     Published only when it changes (by more than ``deadband`` if given). If the reader
-    raises, quality becomes ``"error"`` and the message is kept for the local UI.
+    raises, or returns something that is not of the declared type, quality becomes
+    ``"error"`` and the message is kept for the local UI.
+
+    When one hardware call yields several values, read them with one method decorated with
+    :func:`~labfsm.reads` instead of ``read_<name>()``. That reader has the polling period:
+    do not declare ``every`` here. If it raises, all its parameters get quality ``"error"``.
     """
 
     kind = "monitored"
+    default_every = 1.0
 
     def __init__(
         self,
@@ -334,7 +343,7 @@ class Monitored(Param[T]):
         unit: str | None = None,
         description: str | None = None,
         limits: tuple[float, float] | None = None,
-        every: float | None = 1.0,
+        every: float | EllipsisType | None = ...,
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
@@ -345,8 +354,9 @@ class Monitored(Param[T]):
             description: Text shown in UIs.
             limits: ``(low, high)`` normal range, not enforced: UIs show the value red
                 outside it and ``outside_limits()`` tests it.
-            every: Polling period of ``read_<name>()`` in seconds (``None``: never
-                polled; the machine assigns the value itself).
+            every: Polling period of ``read_<name>()`` in seconds (default: 1.0;
+                ``None``: never polled; the machine assigns the value itself). Not allowed
+                on a parameter read by a :func:`~labfsm.reads` method, which has its own.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first read.
         """
@@ -365,7 +375,9 @@ class Setting(Param[T]):
     """A writable value. Writes are validated on the owner side (type, ``range``,
     ``choices`` from an Enum/Literal type, ``allowed_in`` states) and then passed to
     ``write_<name>(value)``. If ``read_<name>()`` exists and ``every`` is set, the actual
-    value is also polled back.
+    value is also polled back. It can also be read back together with other parameters by
+    a :func:`~labfsm.reads` method, at that method's interval (``every`` is then not
+    declared here); writes go through ``write_<name>(value)`` all the same.
 
     A write is a command: it waits for a command that is running. With ``immediate=True``
     it does not: it is validated against the current state and written at once, while
@@ -384,7 +396,7 @@ class Setting(Param[T]):
         range: tuple[float, float] | None = None,
         allowed_in: Sequence[str] | None = None,
         limits: tuple[float, float] | None = None,
-        every: float | None = None,
+        every: float | EllipsisType | None = ...,
         deadband: float | None = None,
         default: Any = None,
         immediate: bool = False,
@@ -400,7 +412,8 @@ class Setting(Param[T]):
             limits: ``(low, high)`` normal range, not enforced: UIs show the value red
                 outside it and ``outside_limits()`` tests it.
             every: Period in seconds of reading the value back with ``read_<name>()``
-                (``None``: not read back).
+                (default: ``None``, not read back). Not allowed on a setting read back by
+                a :func:`~labfsm.reads` method, which has its own.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first write.
             immediate: Write at once even while a command is running.
