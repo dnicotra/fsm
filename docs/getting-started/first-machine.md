@@ -51,7 +51,8 @@ target = Setting(float, unit="°C", range=(20, 70), default=40.0)
 A **`Monitored`** parameter is a value read from the instrument. labfsm calls
 `read_temperature()` every 0.2 s and publishes the value whenever it changes. The `limits`
 are for display (the UI paints the value red outside them) and for the `outside_limits()`
-predicate.
+predicate. (If one call to your instrument returns several values, one method can
+[read them all](../guides/parameters.md#reading-several-parameters-at-once).)
 
 A **`Setting`** is a value you write. Whoever sets it — a script, the command line, the
 UI, another machine — the value is checked against its type and `range` first, then

@@ -6,7 +6,9 @@ conditions in every file.
 [`examples/daq/`](https://github.com/dnicotra/labfsm/tree/main/examples/daq)
 
 **Shows:** a wrapper machine around an external control API, transitional states
-(`configuring`, `stopping`) ended by rules on a polled status, event arguments
+(`configuring`, `stopping`) ended by rules on a polled status, one status call that feeds
+four parameters ([`@reads`](../guides/parameters.md#reading-several-parameters-at-once)), a
+rule that fails safe when that call fails (`unreliable()`), event arguments
 (`send("start", run=..., conditions=...)`), a run controller with two children.
 
 ```mermaid
@@ -27,8 +29,9 @@ stateDiagram-v2
         ready --> running : start
         running --> stopping : stop
         stopping --> ready : stopped (DAQ says READY)
-        configuring --> error : failed
+        configuring --> error : failed (ERROR, or no answer)
         running --> error : failed
+        stopping --> error : failed
         error --> idle : reset
     }
 ```
@@ -41,8 +44,8 @@ The script starts the DAQ process itself:
 $ python examples/daq/daq_machine.py
 configuring... DAQ is configuring
 ready
-run 1: 2800 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000001.dat
-run 2: 2800 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000002.dat
+run 1: 2400 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000001.dat
+run 2: 2400 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000002.dat
 header of run 1: {'bias_V': 80.0, 'bias_state': 'on', 'taken': '2026-12-14 10:10:58'}
 ```
 

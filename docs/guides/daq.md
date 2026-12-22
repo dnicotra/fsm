@@ -43,7 +43,8 @@ Wrap it in a thin machine, running on the DAQ PC, that:
 
 - turns **commands** into calls (`configure`, `start`, `stop`);
 - **polls the DAQ's status** and publishes health as parameters: state, rate, event count,
-  buffer fill, current file;
+  buffer fill, current file. One status call usually returns them all, so one
+  [`@reads`](parameters.md#reading-several-parameters-at-once) method reads them;
 - models **slow operations as states**, ended by rules on the polled status.
 
 From [`examples/daq/daq_machine.py`](../examples/daq.md):
@@ -55,6 +56,10 @@ From [`examples/daq/daq_machine.py`](../examples/daq.md):
 Notice that `on_configure` returns immediately; the machine sits in `configuring` until the
 `configured` rule sees the DAQ report `READY`. Nothing waits on a 30-second command, and
 the DAQ's own decisions (a run ending by itself, an error) show up the same way.
+
+`read_status` reads four parameters with one call. They always belong together: once
+`current_file` names the new run, `event_count` counts that run's events and not the previous
+one's, for the machine's rules and for the run controller's.
 
 ## Run numbers and conditions
 
@@ -70,8 +75,8 @@ header, so every file says under which conditions it was taken — no historian 
 $ python examples/daq/daq_machine.py
 configuring... DAQ is configuring
 ready
-run 1: 2800 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000001.dat
-run 2: 2800 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000002.dat
+run 1: 2400 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000001.dat
+run 2: 2400 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000002.dat
 header of run 1: {'bias_V': 80.0, 'bias_state': 'on', 'taken': '2026-12-14 10:10:58'}
 ```
 
@@ -84,9 +89,10 @@ tight alignment).
 - The DAQ process owns its run: if labfsm's process dies or loses the network, acquisition
   carries on (or stops safely by its own rules). When labfsm comes back, the wrapper polls the
   status and is in sync again.
-- If the DAQ itself disappears, the wrapper's status reader reports it (`UNREACHABLE` in the
-  example) and the `failed` rule moves the machine to `error` — which the run controller's
-  `daq_lost` rule sees.
+- If the DAQ itself disappears, the wrapper's `read_status` raises: all four parameters get
+  quality `error` and keep their last values, `daq_state.unreliable()` becomes true, and the
+  `failed` rule moves the machine to `error` — which the run controller's `daq_lost` rule
+  sees.
 - If the wrapper's process dies, the run controller sees `DEAD` and reacts the same way.
 
 ## Summaries, not samples

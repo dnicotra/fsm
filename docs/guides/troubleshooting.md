@@ -86,6 +86,24 @@ predicate (a missing `~`).
   internally. Rename the event (`configure`, `setup`).
 - *"the name is used by python-statemachine; rename it"* — a parameter or relationship
   shadows a library attribute (`events`, `states`, `send`, `model`...).
+- *"read by both read_ab() and read_b()"* — a parameter has two readers: a `read_x()` and an
+  `@reads`, or two `@reads`, maybe inherited. Keep one; `read_b = None` in a subclass removes
+  an inherited reader.
+- *"every= belongs to its reader"* — the parameter is read by an `@reads` method: give the
+  period to the decorator (`@reads(a, b, every=1.0)`), not to the parameter.
+- *"the name says it reads 'x', but its @reads does not"* — an `@reads` method is called
+  `read_x`, `x` is a parameter, and it is not in the decorator's list. Rename the method.
+
+## A parameter is never read
+
+- Is there a `read_x()` for it, or an `@reads` method that names it? Readers are looked up
+  when the class is defined: one that is only assigned to the instance (`self.read_x = ...`
+  in `__init__`) is not polled.
+- Does its reader have an interval? A `Setting` is read back only with `every=` (or by an
+  `@reads` method), and `every=None` means never.
+
+"*has no reader: it is not polled*", in reply to a change of the poll interval, means the
+first.
 
 ## Commands time out (`CommandTimeout`)
 

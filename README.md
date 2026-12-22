@@ -174,7 +174,7 @@ The full documentation is at **<https://dnicotra.github.io/labfsm/>**:
 | [`examples/ramp`](https://github.com/dnicotra/labfsm/blob/main/examples/ramp/hv_ramp.py) | a long ramp that a trip, `ramp_down` or `abort` interrupts |
 | [`examples/crate`](https://github.com/dnicotra/labfsm/blob/main/examples/crate/crate.py) | 16 HV channels coordinated with `Children` |
 | [`examples/instrument`](https://github.com/dnicotra/labfsm/blob/main/examples/instrument/bench_psu.py) | a SCPI instrument on a serial port |
-| [`examples/daq`](https://github.com/dnicotra/labfsm/blob/main/examples/daq/daq_machine.py) | wrapping a separate DAQ process |
+| [`examples/daq`](https://github.com/dnicotra/labfsm/blob/main/examples/daq/daq_machine.py) | wrapping a separate DAQ process; one status call read into four parameters |
 | [`examples/lab`](https://github.com/dnicotra/labfsm/blob/main/examples/lab/lab.py) | everything together, with a synoptic UI |
 
 To build the documentation locally: `uv run --only-group docs mkdocs serve`.

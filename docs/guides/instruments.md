@@ -49,14 +49,37 @@ Polling and commands share the port, so make each request/response atomic:
 --8<-- "examples/instrument/bench_psu.py:scpi"
 ```
 
+## One call, several values
+
+If a driver call returns several values, make the call once, in one
+[`@reads`](parameters.md#reading-several-parameters-at-once) method:
+
+```python
+temp     = Monitored(float, unit="°C")
+humidity = Monitored(float, unit="%")
+
+@reads(temp, humidity, every=2.0)
+def read_climate(self) -> tuple[float, float]:
+    t, rh = self.scpi.query("READ?").split(",")      # "21.4,48.0"
+    return float(t), float(rh)
+```
+
+The values belong to the same moment, and a failed call marks both. Don't assign the second
+one from inside a reader of the first (`self.humidity = ...` in `read_temp()`): when the call
+raises, `humidity` would keep its old value with quality `ok`. The
+[DAQ example](../examples/daq.md) reads four parameters this way. For values that take one
+query each, as in the supply above, write a `read_x()` for each.
+
 ## Lost connections
 
-When a reader raises, the parameter's quality becomes `error`, the message is shown in the
-local expert view and next to the value, and the last good value is kept. Readers are retried
-at their normal interval, so the value recovers by itself when the instrument answers again.
+When a reader raises, the quality of every parameter it reads becomes `error`, the message is
+shown in the local expert view and next to the value, and the last good value is kept. Readers
+are retried at their normal interval, so the value recovers by itself when the instrument
+answers again.
 
-But a rule cannot react to a failing reader: its predicates read the value as *unknown*. To
-**act** on a lost connection, expose the link status as a parameter that never raises:
+Comparisons on such a value are *unknown* to rules; only
+[`unreliable()`](rules.md#failing-safe-unreliable) sees the failure, one reading at a time. To
+act on the lost **connection**, expose the link status as a parameter that never raises:
 
 ```python
 link = Monitored(str, every=0.5, default="unknown")     # "ok" or "lost"

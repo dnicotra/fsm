@@ -91,10 +91,11 @@ What happens on each poll:
 1. Each value is converted, compared (`deadband`) and published on its own. One that does
    not convert gives *that* parameter quality `error`; the others are published normally.
 2. All of them are updated together: rules, in this machine or in one that watches it, never
-   see some new values next to old ones.
+   see some new values next to old ones. (One exception: after a reconnection, values too
+   large for the machine's snapshot arrive one by one.)
 3. If the method raises, or returns anything else (a wrong number of values, an unknown
    key), **every** parameter gets quality `error` with the same message, so
-   [`unreliable()`](rules.md#interlocks-and-safety) is true for each.
+   [`unreliable()`](rules.md#failing-safe-unreliable) is true for each.
 
 `every` belongs to the reader (default 1.0): declaring it on one of the parameters as well is
 an error when the class is defined. So is a parameter with two readers, be it two `@reads`
@@ -104,6 +105,8 @@ changes the reader's, hence that of all of them.
 A `Setting` can be read back this way too; writes still go through `write_x()`. A subclass
 that overrides the method without decorating it again (a simulated device, say) keeps the
 declaration.
+
+The [DAQ example](../examples/daq.md) reads its four health parameters from one status call.
 
 ## Setting
 
@@ -234,6 +237,9 @@ it hosts — that is how the [exporters](exporters.md) work:
 ```python
 runtime.on_parameter_change(lambda change: print(change.machine, change.param, change.value))
 ```
+
+It is called once per parameter, also for the parameters of one `@reads` method: use the value
+it is given, since the machine's other parameters may be about to change too.
 
 ## Names to avoid
 

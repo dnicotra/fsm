@@ -7,7 +7,8 @@
   not convert affects only its own parameter; all are updated together, also for the machines that watch this one
   (new field `ParamMsg.more`; older versions ignore it). Class definitions
   with a parameter that has two readers, or `every` on a parameter read by `@reads`, are
-  refused.
+  refused. The DAQ example uses it for its status call, and fails safe with `unreliable()`
+  instead of a made-up `UNREACHABLE` state.
 - Polling is per reader: the poll statistics and the current interval moved from
   `ParamState` to `ReaderState` (`labfsm.readers.reader_state(machine, "read_x")`), and
   `ParamMeta.reader` names the method that feeds a parameter. `read_<name>` methods are

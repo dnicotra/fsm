@@ -35,8 +35,8 @@ command line, as the operator named in the top-right corner — so ownership app
 Only on the PC that hosts the machines (it listens on `127.0.0.1` only), and only for those
 machines. It shows what you need when something is wrong — driver errors, the last reader
 exceptions, poll timings, the process log — and offers expert actions: **force a state**,
-**force-take ownership**, **change a poll interval**, **reconnect a driver**. All of them
-are logged.
+**force-take ownership**, **change a poll interval** (that of the
+reader, so of every parameter it reads), **reconnect a driver**. All of them are logged.
 
 ![The local expert view](../assets/screenshots/ui-local.png){ .screenshot }
 
