@@ -15,8 +15,8 @@ URL` (`labfsm run`, instead, waits for its server). Commands that act on machine
 `abort`, `set`, `take`, `release`, `exclude`, `include`, `manual`) act as `--as USER` or
 `LABFSM_USER` (default `user@hostname`), and obey [ownership](../guides/ownership.md) like
 any other client. An operation the machine refuses exits with status **1** and prints the
-reason (`TransitionNotAllowed`, `NotOwner`, `SettingRejected`, `MachineDead`,
-`CommandTimeout`...); a usage error exits with status **2**.
+reason (`TransitionNotAllowed`, `NotOwner`, `ArgumentRejected`, `SettingRejected`,
+`MachineDead`, `CommandTimeout`...); a usage error exits with status **2**.
 
 | command | does |
 |---|---|
@@ -90,11 +90,13 @@ $ labfsm get PSU::PowerSupply.current
 $ labfsm get PSU::PowerSupply.current --json
 {"value": 1.2, "quality": "ok"}
 $ labfsm get PSU::PowerSupply --json
-{"state": "on", "owner": null, "allowed_events": ["switch_off", "trip"], "params": {"voltage": {"value": 12.0, "quality": "ok"}, ...}}
+{"state": "on", "owner": null, "allowed_events": ["switch_off", "trip"], "event_args": {}, "params": {"voltage": {"value": 12.0, "quality": "ok"}, ...}}
 ```
 
 `events` are the events allowed in the current state that you can send; `automatic` the
-allowed ones that a rule fires (`--json` lists both in `allowed_events`). A value whose quality is not `ok` is followed by `[error]`, `[inactive]` or `[stale]`. Large lists are
+allowed ones that a rule fires (`--json` lists both in `allowed_events`). An event that takes
+[arguments](../guides/arguments.md) is listed with them, `start(run: int, comment: str = '')`
+(`--json` describes those of every event in `event_args`). A value whose quality is not `ok` is followed by `[error]`, `[inactive]` or `[stale]`. Large lists are
 abbreviated (`<list 1000x1000>`). Events marked `.interrupts()` are listed as
 `ramp_down (interrupts)`.
 
@@ -109,7 +111,9 @@ running
 ```
 
 Prints the machine's new state. Values are parsed as JSON when possible (`42`, `1.5`,
-`true`, `null`, `{...}`), otherwise taken as text.
+`true`, `null`, `{...}`), otherwise taken as text; an argument that the event declares as `str`
+is always taken as text (`comment=42`). Missing, unknown and invalid arguments are refused with
+`ArgumentRejected`. See [Event arguments](../guides/arguments.md).
 
 ## `labfsm abort`
 

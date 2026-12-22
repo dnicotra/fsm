@@ -16,14 +16,18 @@
    through the engine.
 6. Which event the machine itself refused (:func:`refused_event`), through the machine
    that the library's event objects are bound to.
+7. Which callbacks an event runs (:func:`event_callbacks`), so that its arguments can be
+   collected from their signatures: through the callback specs again.
 """
 
 from __future__ import annotations
 
+import functools
 import inspect
 import itertools
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+import re
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from statemachine import State
@@ -333,6 +337,174 @@ def action_callback_names(cls: type, *, include_async: bool = False) -> list[str
             ):
                 names.add(name)
     return sorted(names)
+
+
+INJECTED_ARGUMENTS = frozenset(
+    {
+        "event_data",
+        "machine",
+        "event",
+        "model",
+        "transition",
+        "state",
+        "source",
+        "target",
+        "previous_configuration",
+        "new_configuration",
+    }
+)
+"""Callback arguments that the library fills in itself; a sender cannot set them."""
+
+SEND_OPTIONS = frozenset({"delay", "send_id", "internal"})
+"""Options of the library's own ``send()``: never passed on to the callbacks."""
+
+
+@dataclass
+class TransitionCallbacks:
+    """The callbacks that one transition runs, as far as the class tells."""
+
+    certain: list[Callable[..., Any]] = field(default_factory=list)
+    """Always run, in the order in which they run."""
+    possible: list[Callable[..., Any]] = field(default_factory=list)
+    """Run or not depending on the active children, the history, or later (``invoke``)."""
+    foreign: bool = False
+    """It also runs something whose arguments the class does not tell (an attribute of the
+    model or of a listener, another event)."""
+
+
+def _spec_functions(cls: type, spec: Any) -> tuple[list[Callable[..., Any]], bool]:
+    """The functions a callback spec refers to, and whether it is (also) ``foreign``."""
+    from statemachine.callbacks import SpecReference
+    from statemachine.event import Event
+
+    if spec.reference is SpecReference.PROPERTY:
+        return [], False
+    if spec.reference is SpecReference.CALLABLE:
+        if isinstance(spec.func, FunctionLike):
+            return [], False
+        if inspect.isroutine(spec.func) or isinstance(spec.func, functools.partial):
+            return [spec.func], False
+        return [], True
+    names = [spec.attr_name]
+    if spec.may_contain_boolean_expression:  # cond="ready and not busy"
+        names = [n for n in re.findall(r"[A-Za-z_]\w*", spec.attr_name) if n not in _BOOLEAN_WORDS]
+    functions: list[Callable[..., Any]] = []
+    foreign = False
+    for name in names:
+        attr = inspect.getattr_static(cls, name, _MISSING)
+        if attr is _MISSING:
+            foreign = foreign or not spec.is_convention
+        elif isinstance(attr, staticmethod | classmethod):
+            functions.append(getattr(cls, name))
+        elif inspect.isfunction(attr):
+            functions.append(attr)
+        elif isinstance(attr, Event):
+            foreign = True
+    return functions, foreign
+
+
+_MISSING = object()
+_BOOLEAN_WORDS = {"and", "or", "not", "v"}
+
+
+def _initial_descendants(state: Any) -> Iterator[Any]:
+    for child in state.states:
+        if child.initial:
+            yield child
+            yield from _initial_descendants(child)
+
+
+def _descendants(states: Iterable[Any]) -> Iterator[Any]:
+    for state in states:
+        yield state
+        yield from _descendants(state.states)
+
+
+def event_callbacks(cls: type) -> Iterator[tuple[str, str, TransitionCallbacks]]:
+    """``(event, source state id, callbacks)`` for every transition of ``cls`` and each of
+    its events: the guards, validators and actions that receive the event's arguments.
+
+    Args:
+        cls: A machine class, once built.
+    """
+    for state in cls.states_map.values():  # type: ignore[attr-defined]
+        for transition in state.transitions:
+            for event in transition.events:
+                yield str(event), state.id, _transition_callbacks(cls, transition, str(event))
+
+
+def _transition_callbacks(cls: type, transition: Any, event: str) -> TransitionCallbacks:
+    found = TransitionCallbacks()
+    others = {str(e) for e in transition.events} - {event}
+    not_run = {f"{when}_{e}" for e in others for when in ("before", "on", "after")}
+
+    def add(owner: Any, group: str, certain: bool = True) -> None:
+        for spec in owner._specs:
+            if spec.group.name != group or (spec.is_convention and spec.func in not_run):
+                continue
+            functions, foreign = _spec_functions(cls, spec)
+            (found.certain if certain else found.possible).extend(functions)
+            found.foreign = found.foreign or foreign
+
+    source, targets = transition.source, list(transition.targets)
+    exits = targets and not (transition.internal and transition.is_self)
+    for group in ("VALIDATOR", "COND", "BEFORE"):
+        add(transition, group)
+    if exits:
+        for state in _descendants(source.states):
+            add(state, "EXIT", certain=False)
+        if not transition.internal:
+            stay = {id(s) for t in targets for s in (t, *t.ancestors()) if s is not source}
+            for state in (source, *source.ancestors()):
+                if id(state) not in stay:
+                    add(state, "EXIT")
+    add(transition, "ON")
+    if exits:
+        stay = {id(s) for s in source.ancestors()}
+        if transition.internal:
+            stay.add(id(source))
+        for target in targets:
+            outer = [s for s in target.ancestors() if id(s) not in stay and s is not source]
+            for state in reversed(outer):
+                add(state, "ENTER")
+                add(state, "INVOKE", certain=False)
+            if target.is_history:
+                for state in _descendants(target.parent.states):
+                    add(state, "ENTER", certain=False)
+                    add(state, "INVOKE", certain=False)
+                continue
+            for state in (target, *_initial_descendants(target)):
+                add(state, "ENTER")
+                add(state, "INVOKE", certain=False)
+    add(transition, "AFTER")
+    return found
+
+
+def supplies_arguments(cls: type) -> bool:
+    """Whether the class can add event arguments of its own (``prepare_event()``).
+
+    Args:
+        cls: A machine class, once built.
+    """
+    return any(
+        spec.group.name == "PREPARE" and any(_spec_functions(cls, spec))
+        for spec in cls._specs  # type: ignore[attr-defined]
+    )
+
+
+def has_foreign_callbacks(machine: Any, own: type) -> bool:
+    """Whether objects other than the machine may have callbacks: a model of the user's or
+    a listener (the runtime's own listener does not count).
+
+    Args:
+        machine: A machine instance.
+        own: Class of the runtime's listener.
+    """
+    from statemachine.model import Model
+
+    return type(machine.model) is not Model or any(
+        not isinstance(x, own) for x in machine.active_listeners
+    )
 
 
 def make_offloaded(method: Callable[..., Any], runner: Callable[..., Any]) -> Callable[..., Any]:

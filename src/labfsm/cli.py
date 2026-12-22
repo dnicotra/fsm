@@ -9,11 +9,14 @@ import logging
 import signal
 import sys
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
 from .deploy import apply_config, load_config, load_module, machine_specs, select_specs
+
+if TYPE_CHECKING:
+    from .messages import ArgMeta
 
 app = typer.Typer(
     add_completion=False,
@@ -237,6 +240,14 @@ def _parse_value(raw: str) -> Any:
         return raw
 
 
+def _parse_arg(raw: str, arg: ArgMeta | None) -> Any:
+    """The value of an event argument: like :func:`_parse_value`, but text stays text where
+    the event declares it (``comment=42`` for a ``str``)."""
+    if arg is None or (arg.nullable and raw == "null"):
+        return _parse_value(raw)
+    return raw if arg.type == "str" or raw in (arg.choices or ()) else _parse_value(raw)
+
+
 def _split_param(target: str) -> tuple[str, str | None]:
     """``PSU::PowerSupply.v_set`` -> (``PSU::PowerSupply``, ``v_set``)."""
     if "::" not in target:
@@ -369,15 +380,19 @@ def send(
     timeout: TimeoutOpt = 5.0,
 ) -> None:
     """Send EVENT to MACHINE and print its new state."""
-    kwargs: dict[str, Any] = {}
+    given: dict[str, str] = {}
     for item in args or []:
         key, sep, raw = item.partition("=")
         if not sep:
             raise typer.BadParameter(f"arguments look like key=value, got {item!r}")
-        kwargs[key] = _parse_value(raw)
+        if key == "timeout":
+            raise typer.BadParameter("no event has an argument 'timeout': did you mean --timeout?")
+        given[key] = raw
 
     async def fn(tree: Any) -> None:
         handle = await tree.get(machine)
+        declared = {a.name: a for a in handle.meta.event_args.get(event, [])} if handle.meta else {}
+        kwargs = {key: _parse_arg(raw, declared.get(key)) for key, raw in given.items()}
         typer.echo(await handle.send(event, timeout=timeout, **kwargs))
 
     _client(bus, user, fn)
@@ -430,6 +445,10 @@ def get(
                         "state": h.state,
                         "owner": h.owner,
                         "allowed_events": h.allowed_events,
+                        "event_args": {
+                            e: [a.model_dump(mode="json") for a in args]
+                            for e, args in (h.meta.event_args if h.meta else {}).items()
+                        },
                         "params": {
                             p.name: {"value": p.value, "quality": p.quality} for p in h.params
                         },
@@ -441,7 +460,7 @@ def get(
         automatic = set(h.meta.automatic) if h.meta else set()
         urgent = set(h.meta.interrupting) if h.meta else set()
         manual = [
-            f"{e} (interrupts)" if e in urgent else e
+            (h.meta.signature(e) if h.meta else e) + (" (interrupts)" if e in urgent else "")
             for e in h.allowed_events
             if e not in automatic
         ]

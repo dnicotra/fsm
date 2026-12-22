@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from .errors import (
+    ArgumentRejected,
     CommandInterrupted,
     CommandRejected,
     CommandTimeout,
@@ -184,6 +185,7 @@ def raise_for_reply(reply: CommandReply, cmd: CommandMsg) -> None:
         exc.args = (emsg,)
         raise exc
     mapping: dict[str, type[Exception]] = {
+        "ArgumentRejected": ArgumentRejected,
         "NotOwner": NotOwner,
         "SettingRejected": SettingRejected,
         "RuleLoopError": RuleLoopError,
@@ -1055,7 +1057,8 @@ class _CommandingProxy(_BaseProxy):
         """Send ``event`` to the machine and wait for the owner side's verdict.
 
         Returns the machine's new state. Raises ``TransitionNotAllowed`` if rejected,
-        ``MachineDead``, ``CommandTimeout`` or ``NotOwner``.
+        ``ArgumentRejected`` if an argument is missing, unknown or invalid, ``MachineDead``,
+        ``CommandTimeout`` or ``NotOwner``.
 
         Args:
             event: Event name.

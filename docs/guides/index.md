@@ -18,6 +18,10 @@ Task-oriented pages, each about one topic in depth.
     What a machine does while a command runs; rules, `stop` and `abort` interrupting it;
     writing callbacks that can be interrupted.
 
+-   **[Event arguments](arguments.md)**
+
+    Events that carry values: declaring and checking them, the forms of the web UI.
+
 -   **[Parameters](parameters.md)**
 
     `Monitored` and `Setting`, types, validation, quality, deadbands, large values.

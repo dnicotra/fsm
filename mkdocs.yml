@@ -117,6 +117,7 @@ nav:
       - Wrapping instruments: guides/instruments.md
       - Rules and interlocks: guides/rules.md
       - Long commands and interruption: guides/commands.md
+      - Event arguments: guides/arguments.md
       - Parameters: guides/parameters.md
       - Ownership and partitioning: guides/ownership.md
       - Panels and synoptics: guides/panels.md

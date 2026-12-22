@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -10,14 +11,14 @@ import shutil
 import socket
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
 import pytest
 import websockets
 from statemachine import State
 
-from labfsm import DistributedStateMachine, DomainRuntime, Monitored, reads
+from labfsm import Arg, DistributedStateMachine, DomainRuntime, Monitored, reads
 from labfsm.readers import reader_state
 from labfsm.transport.memory import MemoryBus
 from labfsm.ui.app import UIServers, serve_ui
@@ -399,6 +400,178 @@ async def test_browser_buttons_stay_usable_when_the_state_does_not_change(tmp_pa
     finally:
         await servers.stop()
         await runtime.stop()
+
+
+class RunControl(DistributedStateMachine, domain="D", name="run"):
+    """Events with required, optional and no arguments."""
+
+    idle = State(initial=True)
+    running = State()
+    start = idle.to(running)
+    tune = idle.to.itself()
+    stop = running.to(idle)
+    note = idle.to.itself() | running.to.itself()
+
+    def __init__(self) -> None:
+        self.calls: list[Any] = []
+        super().__init__()
+
+    def on_start(
+        self,
+        run: Annotated[int, Arg(range=(1, 100), description="Run number")],
+        mode: Literal["cosmics", "beam"],
+        comment: str = "none",
+        zero: bool = False,
+    ) -> None:
+        self.calls.append(("start", run, mode, comment, zero))
+
+    def on_tune(
+        self,
+        gain: float = 1.5,
+        limit: Annotated[float, Arg(unit="V")] | None = 3.0,
+        extra: dict[str, int] = {},  # noqa: B006
+    ) -> None:
+        self.calls.append(("tune", gain, limit, extra))
+
+    def on_note(self, text: str = "") -> None:
+        if text == "bad":
+            raise RuntimeError("cannot write that")
+        self.calls.append(("note", text))
+
+
+@contextlib.asynccontextmanager
+async def run_control_page(tmp_path: Path, overview: str) -> AsyncIterator[tuple[Any, RunControl]]:
+    """A browser page showing ``overview``, and the RunControl machine behind it."""
+    pw = pytest.importorskip("playwright.async_api")
+    (tmp_path / "overview.html").write_text(overview)
+    runtime = DomainRuntime(MemoryBus().transport(), [RunControl], hb_interval=0.2)
+    await runtime.start()
+    servers = await serve_ui(runtime, "127.0.0.1", _free_port(), _free_port(), tmp_path)
+    try:
+        async with pw.async_playwright() as p:
+            browser = await launch_browser(p)
+            page = await browser.new_page()
+            page.set_default_timeout(5000)
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            try:
+                await page.goto(base(servers) + "/")
+                yield page, runtime.hosts["D::run"].machine  # type: ignore[misc]
+                assert errors == []
+            finally:
+                await browser.close()
+    finally:
+        await servers.stop()
+        await runtime.stop()
+
+
+async def test_browser_asks_for_required_arguments(tmp_path: Path) -> None:
+    async with run_control_page(tmp_path, '<sm-buttons machine="D::run"></sm-buttons>') as (
+        page,
+        machine,
+    ):
+        start = page.locator("button.sm-event[data-event=start]")
+        await start.wait_for()
+        assert await start.inner_text() == "start…"
+        await start.click()
+        form = page.locator("form.sm-argform")
+        error = form.locator(".sm-err")
+        send = form.locator("button.sm-send")
+        assert machine.calls == []  # nothing sent yet
+
+        # what is wrong is said in the browser, and the event is not sent
+        await send.click()
+        assert await error.inner_text() == "run: required"
+        await form.locator("[name=run]").fill("500")
+        await send.click()
+        assert "outside range [1, 100]" in await error.inner_text()
+        await form.locator("[name=run]").fill("42")
+        await send.click()
+        assert await error.inner_text() == "mode: choose a value"
+        await form.locator("[name=mode]").select_option(label="beam")
+        await form.locator("[name=zero]").check()
+
+        # the form survives what happens meanwhile, with what was typed and the focus
+        await form.locator("[name=comment]").fill("half a sen")
+        await page.evaluate("fsm.send('D::run', 'note', {text: 'meanwhile'})")
+        await eventually(lambda: machine.calls == [("note", "meanwhile")])
+        await page.keyboard.type("tence")
+        await page.keyboard.press("Enter")
+        await page.locator("button[data-event=stop]").wait_for()
+        assert machine.calls[1:] == [("start", 42, "beam", "half a sentence", True)]
+        assert await form.count() == 0
+
+
+async def test_browser_form_waits_while_the_event_is_not_allowed(tmp_path: Path) -> None:
+    async with run_control_page(tmp_path, '<sm-buttons machine="D::run"></sm-buttons>') as (
+        page,
+        _,
+    ):
+        await page.click("button.sm-event[data-event=start]")
+        run = page.locator("form [name=run]")
+        await run.fill("7")
+        send = "fsm.send('D::run', {event}, {args})"  # someone else
+        await page.evaluate(send.format(event="'start'", args="{run: 1, mode: 'beam'}"))
+        await page.locator("button[data-event=stop]").wait_for()
+        assert await page.locator("form button.sm-send").is_disabled()
+        await page.click("button.sm-event[data-event=stop]")
+        await page.locator("form button.sm-send:enabled").wait_for()
+        assert await run.input_value() == "7"
+        await run.press("Escape")
+        assert await page.locator("form").count() == 0
+
+
+async def test_browser_optional_arguments(tmp_path: Path) -> None:
+    async with run_control_page(tmp_path, '<sm-buttons machine="D::run"></sm-buttons>') as (
+        page,
+        machine,
+    ):
+        # one click sends the defaults
+        tune = page.locator("button.sm-event[data-event=tune]")
+        await tune.click()
+        await eventually(lambda: machine.calls == [("tune", 1.5, 3.0, {})])
+        assert await tune.inner_text() == "tune"
+        # the arrow opens the form; None, JSON and an untouched field
+        await page.click("button.sm-more[data-event=tune]")
+        form = page.locator("form.sm-argform")
+        assert await form.locator("[name=gain]").input_value() == "1.5"
+        await form.locator("[name=limit]").fill("")
+        await form.locator("[name=extra]").fill("{oops")
+        await form.locator("button.sm-send").click()
+        assert await form.locator(".sm-err").inner_text() == "extra: not valid JSON"
+        await form.locator("[name=extra]").fill('{"a": 2}')
+        await form.locator("button.sm-send").click()
+        await eventually(lambda: machine.calls[1:] == [("tune", 1.5, None, {"a": 2})])
+        # an error of the callback is shown in the form, which stays
+        await page.click("button.sm-more[data-event=note]")
+        await form.locator("[name=text]").fill("bad")
+        await form.locator("button.sm-send").click()
+        await form.locator(".sm-err", has_text="cannot write that").wait_for()
+        assert await form.locator("[name=text]").input_value() == "bad"
+
+
+async def test_browser_buttons_with_fixed_arguments(tmp_path: Path) -> None:
+    overview = """
+      <sm-button id="all" machine="D::run" event="start" args='{"run": 5, "mode": "beam"}'>Beam</sm-button>
+      <sm-button id="some" machine="D::run" event="start" args='{"mode": "cosmics"}'>Cosmics</sm-button>
+      <sm-button id="bad" machine="D::run" event="note" args='{run: 1}'>Bad</sm-button>
+      <sm-button id="stop" machine="D::run" event="stop"></sm-button>
+    """  # noqa: E501
+    async with run_control_page(tmp_path, overview) as (page, machine):
+        await page.locator("#all button:enabled").wait_for()
+        assert await page.locator("#all").inner_text() == "Beam"
+        assert await page.locator("#some").inner_text() == "Cosmics…"
+        await page.click("#all button")
+        await eventually(lambda: machine.calls == [("start", 5, "beam", "none", False)])
+        await page.click("#stop button")
+        await page.click("#some button")  # asks only for the rest
+        names = "[...document.querySelectorAll('#some form [name]')].map((n) => n.name)"
+        assert await page.evaluate(names) == ["run", "comment", "zero"]
+        await page.locator("#some [name=run]").fill("6")
+        await page.locator("#some [name=run]").press("Enter")
+        await eventually(lambda: machine.calls[1:] == [("start", 6, "cosmics", "none", False)])
+        assert await page.locator("#bad button").is_disabled()
+        assert "not a JSON object" in await page.locator("#bad .sm-err").inner_text()
 
 
 async def test_browser_local_view_actions(ui: UIServers) -> None:

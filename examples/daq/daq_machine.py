@@ -25,11 +25,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from statemachine import State
 
-from labfsm import Child, DistributedStateMachine, Monitored, Setting, Tree, instance, reads
+from labfsm import Arg, Child, DistributedStateMachine, Monitored, Setting, Tree, instance, reads
 
 
 class DaqClient:
@@ -92,7 +92,11 @@ class Digitizer(DistributedStateMachine, domain="DAQ", name="digitizer"):
     def on_configure(self) -> None:  # returns at once; the `configured` rule ends it
         self.daq.call("configure", trigger=self.trigger)
 
-    def on_start(self, run: int, conditions: dict[str, Any]) -> None:
+    def on_start(
+        self,
+        run: Annotated[int, Arg(range=(1, 999_999), description="Run number")],
+        conditions: dict[str, Any],
+    ) -> None:
         self.daq.call("start", run=run, metadata={"conditions": conditions})
 
     def on_stop(self) -> None:
@@ -140,11 +144,12 @@ class RunControl(DistributedStateMachine, domain="RUN", name="control"):
             await self.bias.send("switch_on")
         await self.daq.send("configure")
 
-    async def on_start(self) -> None:
+    async def on_start(self, comment: str = "") -> None:  # an optional field in the UI
         run = (self.last_run or 0) + 1
         conditions = {  # a snapshot of the slow control, written into the data file
             "bias_V": self.bias.params.voltage.value,
             "bias_state": self.bias.state,
+            "comment": comment,
             "taken": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         await self.daq.send("start", run=run, conditions=conditions)

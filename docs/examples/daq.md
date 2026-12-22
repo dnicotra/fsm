@@ -8,8 +8,9 @@ conditions in every file.
 **Shows:** a wrapper machine around an external control API, transitional states
 (`configuring`, `stopping`) ended by rules on a polled status, one status call that feeds
 four parameters ([`@reads`](../guides/parameters.md#reading-several-parameters-at-once)), a
-rule that fails safe when that call fails (`unreliable()`), event arguments
-(`send("start", run=..., conditions=...)`), a run controller with two children.
+rule that fails safe when that call fails (`unreliable()`),
+[event arguments](../guides/arguments.md) (`send("start", run=..., conditions=...)`, and an
+optional `comment` that the UI asks for), a run controller with two children.
 
 ```mermaid
 flowchart LR
@@ -46,7 +47,7 @@ configuring... DAQ is configuring
 ready
 run 1: 2400 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000001.dat
 run 2: 2400 events at 2000 Hz -> /tmp/tmpu3r21rn5/run_000002.dat
-header of run 1: {'bias_V': 80.0, 'bias_state': 'on', 'taken': '2026-12-14 10:10:58'}
+header of run 1: {'bias_V': 80.0, 'bias_state': 'on', 'comment': '', 'taken': '2026-12-14 10:10:58'}
 ```
 
 By hand, with the UI:

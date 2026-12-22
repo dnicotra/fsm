@@ -25,7 +25,8 @@ Every machine gets:
 
 - its **state**, colour-coded (DEAD and UNKNOWN greyed out);
 - one **button per event allowed** in the current state — automatic (`.when()`) events are
-  left out — updated the moment the state changes;
+  left out — updated the moment the state changes. An event that takes
+  [arguments](arguments.md#in-the-web-ui) gets a form;
 - each **parameter** as a widget chosen by its type:
 
     | parameter | widget |
@@ -102,7 +103,7 @@ one screen and your editor on another.
 | `<sm-state>` | `machine` | the state, colour-coded |
 | `<sm-value>` | `param="D::name.p"`, `format`, `label` | a value with unit, limit colouring, quality |
 | `<sm-input>`, `<sm-select>`, `<sm-toggle>` | `param`, `label` | a setting, validated |
-| `<sm-button>` | `machine`, `event`; text content | a button, enabled only when the event is allowed |
+| `<sm-button>` | `machine`, `event`, `args='{"run": 1}'`; text content | a button, enabled only when the event is allowed; asks for the [arguments](arguments.md#in-the-web-ui) that `args` does not give |
 | `<sm-buttons>` | `machine`, `only="a,b"` | the allowed events |
 | `<sm-owner>` | `machine` | the owner, with take/release |
 | `<sm-trend>` | `params="D::a.x,D::b.y"`, `span="30m"` | a trend |

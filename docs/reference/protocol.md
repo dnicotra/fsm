@@ -44,7 +44,7 @@ at once with "no responders" instead of timing out.
 `CommandMsg`
 :   `machine`, `kind` (`event`, `set`, `control`), `event`, `kwargs`, `sender`,
     `owner_token`, `from_parent`, `id`. The reply has `ok`, `new_state`, `error_type`
-    (`CommandInterrupted` among others), `error_msg`, `failed_event` (an event
+    (`CommandInterrupted`, `ArgumentRejected`...), `error_msg`, `failed_event` (an event
     queued by a callback, if it is the one that failed), `result`, `ignored`, and
     `interrupted` (a rule cut the callbacks short after the transition happened).
     Control actions: `exclude`, `include`, `manual`, `abort`, and in the local view
@@ -53,7 +53,7 @@ at once with "no responders" instead of timing out.
 `SnapshotReply`
 :   the full state: `state`, every parameter (`ParamValue`: `packed`, `quality`, `ts`,
     `error`, `omitted`), `seq`, `epoch`, owner, flags, and the machine's static description
-    (`MachineMeta`: states, transitions, events, automatic and interrupting events,
+    (`MachineMeta`: states, transitions, events and their arguments (`event_args`), automatic and interrupting events,
     children, peers, parameter metadata, panel layout).
 
 `Heartbeat`
