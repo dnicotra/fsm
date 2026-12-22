@@ -90,8 +90,8 @@ What happens on each poll:
 
 1. Each value is converted, compared (`deadband`) and published on its own. One that does
    not convert gives *that* parameter quality `error`; the others are published normally.
-2. All of them are updated together: the machine's own rules never see some new values next
-   to old ones.
+2. All of them are updated together: rules, in this machine or in one that watches it, never
+   see some new values next to old ones.
 3. If the method raises, or returns anything else (a wrong number of values, an unknown
    key), **every** parameter gets quality `error` with the same message, so
    [`unreliable()`](rules.md#interlocks-and-safety) is true for each.
@@ -104,11 +104,6 @@ changes the reader's, hence that of all of them.
 A `Setting` can be read back this way too; writes still go through `write_x()`. A subclass
 that overrides the method without decorating it again (a simulated device, say) keeps the
 declaration.
-
-!!! note "Other machines"
-
-    Each parameter still travels in its own message, so a parent's rule on two parameters of
-    a child can briefly see the new value of one and the old value of the other.
 
 ## Setting
 

@@ -220,6 +220,8 @@ class MachineHost:
         self.rules_halted = False
         self._transitions: list[_Transition] = []
         self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
+        self._group: list[tuple[ParamMsg, bytes]] | None = None
+        """Updates of the read being published, held back until all are known."""
         self._tasks: list[asyncio.Task[None]] = []
         self._poll_tasks: dict[str, asyncio.Task[None]] = {}
         self._subs: list[Subscription] = []
@@ -556,7 +558,8 @@ class MachineHost:
         quality, error = st.quality, st.error
         limit = self.max_payload
         next_seq = self.seq + 1
-        data = encode(self._param_msg(name, packed, quality, error, st.ts, next_seq))
+        msg = self._param_msg(name, packed, quality, error, st.ts, next_seq)
+        data = encode(msg)
         if len(data) > limit:
             too_large = PayloadTooLarge(len(data), limit, f"value of {name}")
             st.quality, st.error = "error", str(too_large)
@@ -564,15 +567,31 @@ class MachineHost:
                 return  # already reported; nothing new to publish
             st.too_large = True
             self.log("warning", f"{name}: {too_large}")
-            data = encode(self._param_msg(name, None, "error", st.error, st.ts, next_seq))
+            msg = self._param_msg(name, None, "error", st.error, st.ts, next_seq)
+            data = encode(msg)
             quality = "error"
         elif st.too_large:
             st.too_large = False
             self.log("info", f"{name}: value fits on the bus again")
         self.seq = next_seq
-        self._emit(f"{subject_base(self.name)}.param.{name}", data)
+        if self._group is None:
+            self._emit_param(msg, data)
+        else:
+            self._group.append((msg, data))
         self.runtime._param_changed(self, name, st.value, quality, st.ts)
         self.request_evaluate()
+
+    def _emit_param(self, msg: ParamMsg, data: bytes) -> None:
+        self._emit(f"{subject_base(self.name)}.param.{msg.param}", data)
+
+    def _emit_group(self, group: list[tuple[ParamMsg, bytes]]) -> None:
+        """Send the updates of one read, all but the last marked ``more`` (which does not
+        change their size), so that receivers apply them together."""
+        for msg, _ in group[:-1]:
+            msg.more = True
+            self._emit_param(msg, encode(msg))
+        for msg, data in group[-1:]:
+            self._emit_param(msg, data)
 
     def _param_msg(
         self,
@@ -1224,7 +1243,7 @@ class MachineHost:
 
     def _publish_outputs(self, reader: Reader, results: list[_Checked]) -> None:
         """Publish the outputs of one read. Never awaits: rules are evaluated by another
-        task, so they see all of them updated or none."""
+        task, so they see all of them updated or none. On the bus they form a group."""
         machine = self.machine
         failures = {
             r.error: None
@@ -1233,21 +1252,26 @@ class MachineHost:
         }
         for text in failures:
             self.log("warning", f"{reader.name} failed: {text}")
-        for r in results:
-            if r.error is not None:
-                value = param_state(machine, r.param).value  # the last good one
-                publish_param(machine, r.param, value, "error", r.error)
-            elif r.changed:
-                publish_param(
-                    machine,
-                    r.param,
-                    r.value,
-                    "ok",
-                    None,
-                    packed=r.packed,
-                    changed=True,
-                    large=r.large,
-                )
+        self._group = []
+        try:
+            for r in results:
+                if r.error is not None:
+                    value = param_state(machine, r.param).value  # the last good one
+                    publish_param(machine, r.param, value, "error", r.error)
+                elif r.changed:
+                    publish_param(
+                        machine,
+                        r.param,
+                        r.value,
+                        "ok",
+                        None,
+                        packed=r.packed,
+                        changed=True,
+                        large=r.large,
+                    )
+        finally:
+            group, self._group = self._group, None
+            self._emit_group(group)
 
     def set_poll_interval(self, name: str, every: float | None) -> None:
         """Change at runtime how often a parameter is read (expert action).

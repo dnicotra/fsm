@@ -10,18 +10,21 @@ from statemachine import State
 from statemachine.exceptions import InvalidDefinition
 
 from labfsm import (
+    Child,
     CommandRejected,
     DistributedStateMachine,
+    DomainRuntime,
     MachineHandle,
     Monitored,
     Setting,
     predicate,
     reads,
 )
-from labfsm.messages import LARGE_VALUE
+from labfsm.messages import LARGE_VALUE, ParamMsg, decode, pack_value
 from labfsm.readers import ReaderState, reader_state
 from labfsm.testing import TreeFactory
 
+from .conftest import NatsServer
 from .helpers import eventually
 
 FAST = 0.02
@@ -367,3 +370,132 @@ def test_readers_are_inherited_and_overridden() -> None:
 
 def test_the_method_stays_callable() -> None:
     assert Board().read_board() == (True, "b0", 20.0)
+
+
+# -- seen from other machines -------------------------------------------------------------
+
+
+async def published(tree_factory: TreeFactory, result: Any) -> list[ParamMsg]:
+    """What a Board that had read (True, "b0", 20.0) publishes on reading ``result`` once."""
+    tree = await tree_factory(Board, hb_interval=0.1)
+    handle, machine = await tree.get("BRD::Board"), tree.machine("BRD::Board")
+    await handle.wait_param("temp", lambda v: v == 20.0)
+    await handle.wait_param("alone", lambda v: v == 1.0)
+    await tree.settle()
+    got: list[ParamMsg] = []
+
+    async def record(subject: str, data: bytes) -> None:
+        got.append(decode(ParamMsg, data))
+
+    await tree.directory.transport.subscribe("fsm.BRD.Board.param.*", record)
+    machine.result = result  # type: ignore[attr-defined]
+    await eventually(lambda: bool(got))
+    await tree.settle()
+    return got
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        ((False, "b1", 30.0), [("online", True), ("label", True), ("temp", False)]),
+        ((False, "b1", 20.0), [("online", True), ("label", False)]),  # temp did not change
+        ((True, "b1", 20.0), [("label", False)]),
+        ((True, "b1", "warm"), [("label", True), ("temp", False)]),
+        ((True, "x" * 2_000_000, 30.0), [("label", True), ("temp", False)]),  # too large
+        (OSError("gone"), [("online", True), ("label", True), ("temp", False)]),
+    ],
+)
+async def test_the_messages_of_a_read_are_marked(
+    tree_factory: TreeFactory, result: Any, expected: list[tuple[str, bool]]
+) -> None:
+    got = await published(tree_factory, result)
+    assert [(m.param, m.more) for m in got] == expected
+    assert [m.seq for m in got] == list(range(got[0].seq, got[0].seq + len(got)))
+
+
+async def test_a_proxy_applies_a_group_at_once(tree_factory: TreeFactory) -> None:
+    tree = await tree_factory(Board, hb_interval=0.1)
+    handle = await tree.get("BRD::Board")
+    await handle.wait_param("alone", lambda v: v == 1.0)
+    for name in ("online", "alone"):
+        await handle.control("set_poll", param=name, every=None)
+    await tree.settle()
+    remote = handle.remote
+    before = values(handle)
+    seen: list[tuple[str, dict[str, Any]]] = []
+    remote.add_listener(lambda r, kind: seen.append((kind, values(handle))))
+
+    def update(param: str, value: Any, *, more: bool, skip: int = 0) -> None:
+        remote._handle(
+            ParamMsg(
+                machine=remote.name,
+                param=param,
+                packed=pack_value(value),
+                seq=remote.seq + 1 + skip,
+                epoch=remote.epoch,
+                more=more,
+            )
+        )
+
+    update("online", False, more=True)
+    update("label", "b1", more=True)
+    assert values(handle) == before and seen == []
+    update("temp", 30.0, more=False)
+    after = {"online": False, "label": "b1", "temp": 30.0}
+    assert seen == [("param", after)]  # one notification, with all of it
+
+    # the end of a group is lost: the snapshot replaces what was held
+    update("online", False, more=True)
+    update("label", "b2", more=False, skip=1)
+    await eventually(lambda: seen[-1][0] == "resync")
+    assert values(handle) == before  # what the machine really has
+    host = tree.host("BRD::Board")
+    remote.seq = host.seq
+    update("temp", 40.0, more=False)
+    assert values(handle) == {**before, "temp": 40.0}
+
+
+@pytest.mark.nats
+async def test_a_parent_never_sees_half_a_read(fresh_nats_server: NatsServer) -> None:
+    """A large value in the middle makes the messages arrive apart on a real bus."""
+    from labfsm.transport.nats import NatsTransport
+
+    seen: list[tuple[int, int]] = []
+
+    def look(machine: Any) -> bool:
+        p = machine.child.params
+        if p.first.value is not None:
+            seen.append((p.first.value, p.second.value))
+        return False
+
+    class Source(DistributedStateMachine, domain="SRC"):
+        idle = State(initial=True, final=True)
+        first = Monitored(int)
+        blob = Monitored(list[float])
+        second = Monitored(int)
+
+        def __init__(self) -> None:
+            self.count = 0
+            super().__init__()
+
+        @reads(first, blob, second, every=0.03)
+        def read_all(self) -> tuple[int, list[float], int]:
+            self.count += 1
+            return self.count, [float(self.count)] * 50_000, self.count
+
+    class Parent(DistributedStateMachine, domain="PAR"):
+        ok = State(initial=True)
+        bad = State(final=True)
+        child = Child("SRC::Source")
+        trip = ok.to(bad).when(predicate(look))
+
+    source = DomainRuntime(NatsTransport(fresh_nats_server.url), [Source], hb_interval=0.2)
+    parent = DomainRuntime(NatsTransport(fresh_nats_server.url), [Parent], hb_interval=0.2)
+    await source.start()
+    await parent.start()
+    try:
+        await eventually(lambda: len(seen) >= 30, timeout=20)
+    finally:
+        await parent.stop()
+        await source.stop()
+    assert all(a == b for a, b in seen), seen

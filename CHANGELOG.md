@@ -4,7 +4,8 @@
 
 - **`@reads(...)`** (decision D23): one method reads several parameters, for hardware calls
   that yield several values. If it raises, all of them get quality `error`; a value that does
-  not convert affects only its own parameter; all are updated together. Class definitions
+  not convert affects only its own parameter; all are updated together, also for the machines that watch this one
+  (new field `ParamMsg.more`; older versions ignore it). Class definitions
   with a parameter that has two readers, or `every` on a parameter read by `@reads`, are
   refused.
 - Polling is per reader: the poll statistics and the current interval moved from

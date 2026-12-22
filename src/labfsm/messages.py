@@ -181,6 +181,9 @@ class ParamMsg(BaseModel):
     quality: Quality = "ok"
     error: str | None = None
     epoch: str = ""
+    more: bool = False
+    """More updates of the same read follow (consecutive ``seq``): receivers apply them
+    together with the last one, whose ``more`` is false."""
 
 
 class ParamValue(BaseModel):

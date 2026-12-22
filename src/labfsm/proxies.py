@@ -233,6 +233,8 @@ class RemoteMachine:
         self._listeners: list[ChangeListener] = []
         self._sub: Subscription | None = None
         self._buffer: list[StateMsg | ParamMsg] = []
+        self._held: list[ParamMsg] = []
+        """Updates of a read whose last one has not arrived yet (``ParamMsg.more``)."""
         self._resyncing = False
         self._resync_again = False
         self._ready = asyncio.Event()
@@ -337,6 +339,7 @@ class RemoteMachine:
         self.allowed_events = list(snap.allowed_events)
         self.params = dict(snap.params)
         self.param_seq = {}
+        self._held.clear()  # the snapshot is newer
         omitted = [n for n, p in snap.params.items() if p.omitted]
         if snap.meta is not None:
             self.meta = snap.meta
@@ -436,10 +439,15 @@ class RemoteMachine:
             self.last_transition = msg
             self._notify("state")
         else:
-            self.params[msg.param] = ParamValue(
-                packed=msg.packed, quality=msg.quality, ts=msg.ts, error=msg.error
-            )
-            self.param_seq[msg.param] = msg.seq
+            self._held.append(msg)
+            if msg.more:
+                return  # applied together with the rest of the same read
+            for m in self._held:
+                self.params[m.param] = ParamValue(
+                    packed=m.packed, quality=m.quality, ts=m.ts, error=m.error
+                )
+                self.param_seq[m.param] = m.seq
+            self._held.clear()
             self._notify("param")
 
     # -- commands -----------------------------------------------------------------------

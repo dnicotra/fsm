@@ -37,7 +37,9 @@ at once with "no responders" instead of timing out.
 
 `ParamMsg`
 :   `machine`, `param`, `packed` (the value, msgpack-encoded), `seq`, `ts`, `quality`
-    (`ok`, `stale`, `error`), `error`, `epoch`.
+    (`ok`, `stale`, `error`), `error`, `epoch`, `more`. The parameters updated by one
+    `@reads` method are published one message each, with consecutive `seq`; `more` is true
+    on all but the last, and a proxy applies them together when the last arrives.
 
 `CommandMsg`
 :   `machine`, `kind` (`event`, `set`, `control`), `event`, `kwargs`, `sender`,
@@ -70,7 +72,8 @@ Each runtime picks a random **epoch** when it starts. A proxy:
 
 Snapshots are fitted under the bus's message size limit: parameter values that do not fit
 are marked `omitted` and fetched one by one with `param` requests, so the state itself can
-always be synchronised.
+always be synchronised. Values fetched this way arrive one after the other, even those of
+one read.
 
 ## Liveness
 

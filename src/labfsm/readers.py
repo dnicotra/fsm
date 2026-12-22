@@ -123,8 +123,8 @@ def reads(*params: Param[Any] | str, every: float | None = 1.0) -> Callable[[F],
       own: one that does not convert gives that parameter quality ``"error"``, and the
       others are published normally;
     * a parameter missing from a returned dict keeps its value and its quality;
-    * the parameters are updated together: the machine's rules never see some of the new
-      values with some of the old ones;
+    * the parameters are updated together: rules, of this machine and of the machines that
+      watch it, never see some of the new values with some of the old ones;
     * if the method raises, or returns anything else (a wrong number of values, an unknown
       key, another type), every parameter gets quality ``"error"`` with the same message.
 

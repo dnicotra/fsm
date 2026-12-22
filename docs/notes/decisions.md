@@ -324,6 +324,15 @@ one poll loop, and the interval and statistics live in `ReaderState`.
 
 The outputs are checked one by one in the worker thread (or on the loop, for an `async`
 reader with small values), then published in one event-loop step: rules run in another task,
-so they see all of them or none. On the bus each parameter keeps its own message: a related
-machine can still see them arrive one after the other. The protocol is unchanged but for the
-new field `ParamMeta.reader`.
+so they see all of them or none.
+
+Related machines must see the same. On the bus each parameter keeps its own message, but the
+messages of one read are marked `ParamMsg.more`, all but the last, and a proxy holds them
+until the last arrives. Without it, a parent on NATS saw a half-updated group on about every
+other rule evaluation when one output was a 450 kB array (hardly ever with small values,
+which arrive back to back). One combined message was rejected: values that fit on the bus one
+by one may not fit together, an older proxy would skip it and resynchronise after every read,
+and tools subscribed to a parameter's subject would lose it. A lost message is a sequence gap
+as before, and the snapshot replaces whatever was held. An older proxy ignores the field and
+applies the messages one by one. Two exceptions remain: values too large for the snapshot are
+fetched one by one, and reads of different machines are independent.
