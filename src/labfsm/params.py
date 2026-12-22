@@ -17,6 +17,7 @@ from types import EllipsisType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, get_args, get_origin
 
 from pydantic import TypeAdapter, ValidationError
+from statemachine.exceptions import InvalidDefinition
 
 from .errors import SettingRejected
 from .messages import ParamMeta, Quality
@@ -47,18 +48,41 @@ class ParamState:
     """A large value kept encoded only (``value`` is ``None``; decoded on access)."""
 
 
-def state_ids(polled_in: Sequence[str] | None) -> tuple[str, ...] | None:
-    """Check the form of a ``polled_in`` option (its names are checked with the class).
+def state_ids(option: str, states: Sequence[str] | None) -> tuple[str, ...] | None:
+    """Check the form of a ``polled_in`` or ``allowed_in`` option (:func:`check_states`
+    checks the names, once the class is defined).
 
     Args:
-        polled_in: State ids, or ``None``.
+        option: Name of the option, for the error message.
+        states: State ids, or ``None``.
     """
-    if polled_in is None:
+    if states is None:
         return None
-    ids = () if isinstance(polled_in, str) else tuple(polled_in)
+    ids = () if isinstance(states, str) else tuple(states)
     if not ids or not all(isinstance(i, str) for i in ids):
-        raise TypeError(f"polled_in= takes a list of state ids, not {polled_in!r}")
+        raise TypeError(f"{option}= takes a list of state ids, not {states!r}")
     return ids
+
+
+def check_states(cls: type, attr: str, option: str, states: Sequence[str] | None) -> None:
+    """Refuse an option that names a state its machine class does not have.
+
+    Args:
+        cls: The machine class.
+        attr: The attribute that has the option, for the error message.
+        option: Name of the option.
+        states: The option's state ids, or ``None``.
+
+    Raises:
+        InvalidDefinition: a state is unknown.
+    """
+    known = {s.id for s in getattr(cls, "states_map", {}).values()}
+    unknown = [s for s in states or () if s not in known]
+    if unknown and known:  # no states: a base class that leaves them to its subclasses
+        raise InvalidDefinition(
+            f"{cls.__name__}.{attr}: {option} names {unknown[0]!r}, which is not a state of "
+            f"the class (states: {', '.join(sorted(known))})"
+        )
 
 
 def _type_name(tp: Any) -> str:
@@ -139,7 +163,7 @@ class Param(ParamPredicates, Generic[T]):
         self.limits = limits
         self.every_declared = not isinstance(every, EllipsisType)
         self.every = self.default_every if isinstance(every, EllipsisType) else every
-        self.polled_in = state_ids(polled_in)
+        self.polled_in = state_ids("polled_in", polled_in)
         self.deadband = deadband
         self.default = default
         self.name = ""
@@ -459,7 +483,8 @@ class Setting(Param[T]):
             default=default,
         )
         self.range = range
-        self.allowed_in = list(allowed_in) if allowed_in is not None else None
+        states = state_ids("allowed_in", allowed_in)
+        self.allowed_in = None if states is None else list(states)
         self.immediate = immediate
 
     def validate(self, value: Any, active_states: set[str]) -> Any:

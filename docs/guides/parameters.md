@@ -147,7 +147,7 @@ A `Setting` has the options of a `Monitored`, plus:
 | option | meaning |
 |---|---|
 | `range` | `(low, high)`: values outside are refused |
-| `allowed_in` | states in which the setting may be written; refused otherwise |
+| `allowed_in` | states in which the setting may be written; refused otherwise (the names are checked when the class is defined) |
 | `immediate` | `True`: written at once even while a command runs ([below](#adjusting-a-setting-while-a-command-runs)) |
 
 Whoever writes a setting — `await proxy.params.v_set.set(12)`, `labfsm set PSU::PowerSupply.v_set 12`,

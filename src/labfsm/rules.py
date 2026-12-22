@@ -595,7 +595,8 @@ class RuleEngine:
         """Fire automatic transitions until none is enabled.
 
         ``fire(rule)`` sends the rule's event and returns whether a transition happened
-        (``False`` when a guard rejected it). Returns the fired events.
+        (``False`` when a guard rejected it, or a callback failed before it).
+        Returns the fired events.
 
         Args:
             machine: The machine.

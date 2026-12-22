@@ -1132,20 +1132,22 @@ class MachineHost:
         assert self.machine is not None
 
         async def fire(rule: Rule) -> bool:
+            before, count = self.active, self._transition_count
+            fired = f"rule fired {rule.event!r} ({rule.predicate.describe()})"
             try:
                 await self._send_local(rule.event)
-            except TransitionNotAllowed:
-                self._publish_state(sender="rule")
-                return False
-            except _QueuedEventError as err:  # the rule's own transition completed
-                self._publish_state(sender="rule")
-                self._log_queued_failure(err, f"automatic {rule.event!r}")
-                return False
             except Exception as err:
                 self._publish_state(sender="rule")
-                self.log("error", f"automatic {rule.event!r} failed: {type(err).__name__}: {err}")
-                return False
-            self.log("info", f"rule fired {rule.event!r} ({rule.predicate.describe()})")
+                if isinstance(err, _QueuedEventError):  # the rule's own transition completed
+                    self.log("info", fired)
+                    self._log_queued_failure(err, f"automatic {rule.event!r}")
+                elif refused_event(self.machine, err) is None:  # else a guard refused it
+                    self.log(
+                        "error", f"automatic {rule.event!r} failed: {type(err).__name__}: {err}"
+                    )
+                # a callback may fail after the transition: it counts for the loop limit
+                return self._transition_count != count or self.active != before
+            self.log("info", fired)
             self._publish_state(sender="rule")
             return True
 
@@ -1195,6 +1197,7 @@ class MachineHost:
             self._log_queued_failure(err, _describe(cmd))
             log.debug("traceback", exc_info=True)
             reply = self._error_reply(cmd, _error_type(err.error), str(err))
+            reply.failed_event = err.event
         except Exception as err:
             self.log("error", f"{_describe(cmd)} failed: {type(err).__name__}: {err}")
             log.debug("traceback", exc_info=True)

@@ -32,7 +32,7 @@ from ._compat import (
     make_offloaded,
 )
 from .errors import CommandInterrupted
-from .params import Param, param_state
+from .params import Param, Setting, check_states, param_state
 from .proxies import (
     ChildProxy,
     ChildrenProxy,
@@ -433,6 +433,9 @@ class DistributedMeta(StateMachineMetaclass):
                 raise InvalidDefinition(
                     f"{name}.{attr}: the name is used by python-statemachine; rename it"
                 )
+        for key, param in params.items():
+            if isinstance(param, Setting):
+                check_states(cls, key, "allowed_in", param.allowed_in)
         cls.fsm_params = params
         cls.fsm_readers = collect_readers(cls, params)
         cls.fsm_relationships = rels

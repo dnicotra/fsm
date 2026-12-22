@@ -264,6 +264,8 @@ class CommandReply(BaseModel):
     new_state: str | None = None
     error_type: str | None = None
     error_msg: str | None = None
+    failed_event: str | None = None
+    """The event that failed, if it is not the command's but one that a callback queued."""
     ignored: bool = False
     result: Any = None
     interrupted: str | None = None

@@ -176,8 +176,9 @@ def raise_for_reply(reply: CommandReply, cmd: CommandMsg) -> None:
         return
     etype, emsg = reply.error_type or "RemoteError", reply.error_msg or ""
     if etype == "TransitionNotAllowed":
+        event = reply.failed_event or cmd.event
         exc = TransitionNotAllowed(
-            SimpleNamespace(name=cmd.event, id=cmd.event),  # type: ignore[arg-type]
+            SimpleNamespace(name=event, id=event),  # type: ignore[arg-type]
             [SimpleNamespace(name=reply.new_state or "?")],  # type: ignore[arg-type]
         )
         exc.args = (emsg,)

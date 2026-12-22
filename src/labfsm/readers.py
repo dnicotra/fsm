@@ -15,7 +15,7 @@ from typing import Any, TypeVar
 
 from statemachine.exceptions import InvalidDefinition
 
-from .params import Param, state_ids
+from .params import Param, check_states, state_ids
 
 __all__ = ["Reader", "ReaderState", "collect_readers", "reader_of", "reader_state", "reads"]
 
@@ -149,7 +149,7 @@ def reads(
         polled_in: State ids in which the method is polled (``None``: any state). See
             :class:`~labfsm.Monitored` for what happens in the others.
     """
-    states = state_ids(polled_in)
+    states = state_ids("polled_in", polled_in)
     if not params:
         raise TypeError("reads() needs at least one parameter")
     for p in params:
@@ -226,14 +226,8 @@ def collect_readers(cls: type, params: Mapping[str, Param[Any]]) -> dict[str, Re
                 "not; rename the method"
             )
     readers = {owners[name].name: owners[name] for name in params if name in owners}
-    states = {s.id for s in getattr(cls, "states_map", {}).values()}
     for reader in readers.values():
-        unknown = [s for s in reader.polled_in or () if s not in states]
-        if unknown and states:  # no states: a base class that leaves them to its subclasses
-            raise InvalidDefinition(
-                f"{cls.__name__}.{reader.name}: polled_in names {unknown[0]!r}, which is not "
-                f"a state of the class (states: {', '.join(sorted(states))})"
-            )
+        check_states(cls, reader.name, "polled_in", reader.polled_in)
     return readers
 
 
