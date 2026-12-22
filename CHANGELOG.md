@@ -20,6 +20,10 @@
   lists them all. `labfsm run --log-level` gained its help text.
 - Fixed in the web UI: a button stayed greyed out after triggering a transition of a state
   to itself (`<sm-buttons>`), or after an event that failed (`<sm-button>`).
+- Fixed: when an event queued by a callback (`self.send("next")` in an `after_` hook) fails,
+  the log and the command's reply name that event instead of the one that was sent, which
+  completed. After an automatic transition the state is now published at once in this case
+  too, before any other rule fires.
 
 ## 1.0.0 — 2026-12-21
 

@@ -125,7 +125,8 @@ class RemoteError(DistError):
 
     Attributes:
         error_type: Name of the remote exception class.
-        error_msg: ``str()`` of the remote exception.
+        error_msg: ``str()`` of the remote exception; if an event queued by a callback
+            failed, preceded by the name of that event.
     """
 
     def __init__(self, error_type: str, error_msg: str) -> None:

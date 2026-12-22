@@ -30,7 +30,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from ._compat import enabled_event_ids
+from ._compat import enabled_event_ids, refused_event
 from .errors import (
     CommandInterrupted,
     CommandRejected,
@@ -175,11 +175,27 @@ class _Checked:
     error: str | None = None
 
 
+class _QueuedEventError(Exception):
+    """An event that a callback had queued (``self.send(...)``) failed while the event sent
+    by the runtime was being processed. ``__cause__`` is the original exception."""
+
+    def __init__(self, event: str, error: Exception) -> None:
+        super().__init__(f"queued event {event!r} failed: {error}")
+        self.event = event
+        self.error = error
+
+
 class _TransitionListener:
-    """Library listener recording every transition of the hosted machine."""
+    """Library listener recording every transition of the hosted machine, and which event
+    the machine is processing."""
 
     def __init__(self, host: MachineHost) -> None:
         self.host = host
+
+    def prepare_event(self, event: Any) -> dict[str, Any]:
+        # called before the guards and callbacks of each event, queued ones included
+        self.host._processing = str(event) if event is not None else "<eventless>"
+        return {}  # the library merges the result into the callbacks' arguments
 
     def after_transition(self, event: Any, source: Any, target: Any) -> None:
         self.host._record_transition(str(event), source.id, target.id)
@@ -219,6 +235,9 @@ class MachineHost:
         self._immediate_lock = asyncio.Lock()  # immediate writes stay in arrival order
         self.rules_halted = False
         self._transitions: list[_Transition] = []
+        self._transition_count = 0
+        self._processing: str | None = None
+        """The event the machine is processing, or processed last."""
         self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
         self._group: list[tuple[ParamMsg, bytes]] | None = None
         """Updates of the read being published, held back until all are known."""
@@ -489,6 +508,7 @@ class MachineHost:
 
     def _record_transition(self, event: str, source: str, target: str) -> None:
         self._transitions.append(_Transition(event, source, target, self._cause()))
+        self._transition_count += 1
         if self.started:
             self._flush_pending = True
             self.request_evaluate()
@@ -1048,10 +1068,30 @@ class MachineHost:
         )
 
     async def _send_local(self, event: str, **kwargs: Any) -> None:
+        """Send ``event`` to the machine, and wait for the events its callbacks queue too:
+        the library runs them inside the same ``send()``. If one of those fails, raises
+        :class:`_QueuedEventError`; the machine may then have changed state."""
         assert self.machine is not None
-        result = self.machine.send(event, **kwargs)
-        if inspect.isawaitable(result):
-            await result
+        self._processing = event
+        count = self._transition_count
+        try:
+            result = self.machine.send(event, **kwargs)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as err:
+            refused = refused_event(self.machine, err)
+            failed = refused or self._processing or event
+            # a refusal after a transition is that of a queued event, even of the same name
+            if failed != event or (refused and self._transition_count != count):
+                raise _QueuedEventError(failed, err) from err
+            raise
+
+    def _log_queued_failure(self, err: _QueuedEventError, sent: str) -> None:
+        self.log(
+            "error",
+            f"event {err.event!r} (queued during {sent}) failed: "
+            f"{type(err.error).__name__}: {err.error}",
+        )
 
     async def _evaluate(self) -> None:
         if not self.rules.rules or self.rules_halted:
@@ -1062,8 +1102,14 @@ class MachineHost:
             try:
                 await self._send_local(rule.event)
             except TransitionNotAllowed:
+                self._publish_state(sender="rule")
+                return False
+            except _QueuedEventError as err:  # the rule's own transition completed
+                self._publish_state(sender="rule")
+                self._log_queued_failure(err, f"automatic {rule.event!r}")
                 return False
             except Exception as err:
+                self._publish_state(sender="rule")
                 self.log("error", f"automatic {rule.event!r} failed: {type(err).__name__}: {err}")
                 return False
             self.log("info", f"rule fired {rule.event!r} ({rule.predicate.describe()})")
@@ -1107,14 +1153,15 @@ class MachineHost:
             reply = self._error_reply(cmd, "TransitionNotAllowed", str(err))
         except CommandRejected as err:
             self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
-            kind = (
-                type(err).__name__
-                if isinstance(err, (NotOwner, SettingRejected))
-                else "CommandRejected"
-            )
-            reply = self._error_reply(cmd, kind, str(err))
+            reply = self._error_reply(cmd, _error_type(err), str(err))
         except CommandInterrupted:
             raise asyncio.CancelledError from None  # fsm_sleep() noticed the interruption
+        except _QueuedEventError as err:
+            if isinstance(err.error, CommandInterrupted):
+                raise asyncio.CancelledError from None
+            self._log_queued_failure(err, _describe(cmd))
+            log.debug("traceback", exc_info=True)
+            reply = self._error_reply(cmd, _error_type(err.error), str(err))
         except Exception as err:
             self.log("error", f"{_describe(cmd)} failed: {type(err).__name__}: {err}")
             log.debug("traceback", exc_info=True)
@@ -1395,6 +1442,13 @@ def short_repr(value: Any, limit: int = 80) -> str:
         return f"<{type(value).__name__} {shape}>"
     text = repr(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _error_type(err: Exception) -> str:
+    """The ``error_type`` of a command's reply: what the caller's proxy raises."""
+    if isinstance(err, CommandRejected) and not isinstance(err, (NotOwner, SettingRejected)):
+        return "CommandRejected"
+    return type(err).__name__
 
 
 def _describe(cmd: CommandMsg) -> str:

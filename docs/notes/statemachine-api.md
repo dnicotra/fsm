@@ -77,6 +77,17 @@ them use the function form `when(transition_list, predicate)`, which is always a
 - From sync code with no running loop, the async engine runs coroutines on a cached
   private loop (`run_async_from_sync`), so plain sync usage still works.
 
+## Events queued by callbacks
+
+- `self.send("next")` inside a callback only queues the event: the library processes it
+  inside the outer `send()`, after the current transition is complete. If it fails, its
+  exception comes out of the outer `send()`, although that event's transition happened.
+- `prepare_event(event)` on a listener is called before the guards and callbacks of each
+  event, queued ones included: this is how the runtime knows which one failed. It is not
+  called for an event that no transition of the current state accepts; that one is
+  named by `TransitionNotAllowed.event`, whose (private) `_sm` tells the machine's own
+  refusal from that of another machine commanded by a callback (`_compat.refused_event`).
+
 ## Introspection used by the runtime and UI
 
 - `sm.configuration` / `sm.configuration_values` (the `current_state` property is
