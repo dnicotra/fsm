@@ -27,6 +27,7 @@ class PowerSupply(DistributedStateMachine, domain="PSU"):
 
 The link is by name: parameter `x` is read by `read_x()` and written by `write_x(value)`.
 Either may be a plain function (it runs in the machine's worker thread) or `async def`.
+One method can also [read several parameters](#reading-several-parameters-at-once).
 
 ## Monitored
 
@@ -34,7 +35,7 @@ Either may be a plain function (it runs in the machine's worker thread) or `asyn
 |---|---|
 | `type` | the value's type: `float`, `int`, `bool`, `str`, an `Enum`, a `Literal`, `list[float]`, a pydantic model... |
 | `unit` | shown next to the value |
-| `every` | poll period in seconds; `None` for a value your code computes (see below) |
+| `every` | poll period of `read_x()` in seconds (default 1.0); `None` for a value your code computes (see below) |
 | `deadband` | publish only changes larger than this (numbers only) |
 | `limits` | `(low, high)`: the UI shows the value red outside, `outside_limits()` tests it — not enforced |
 | `default` | the value before the first reading |
@@ -61,6 +62,52 @@ async def on_stop(self) -> None:
     self.runs = self.runs + 1
 ```
 
+## Reading several parameters at once
+
+Often one hardware call yields several values. Decorate one method with `@reads`, naming the
+parameters it reads, instead of writing a `read_x()` for each:
+
+```python
+from labfsm import DistributedStateMachine, Monitored, reads
+
+class Daq(DistributedStateMachine, domain="DAQ"):
+    board_online = Monitored(bool)
+    board_name   = Monitored(str | None)
+
+    @reads(board_online, board_name, every=5.0)
+    def read_boards(self):
+        boards = self.fastic.list_boards()
+        return bool(boards), (boards[0] if boards else None)
+```
+
+The method's name is free, and it may be `async def`. It returns one of:
+
+- a **tuple or list** with one value per parameter, in the order of the decorator (also for
+  a single parameter: `return (value,)`);
+- a **dict** keyed by parameter name. Parameters left out keep their value and quality.
+
+What happens on each poll:
+
+1. Each value is converted, compared (`deadband`) and published on its own. One that does
+   not convert gives *that* parameter quality `error`; the others are published normally.
+2. All of them are updated together: rules, in this machine or in one that watches it, never
+   see some new values next to old ones. (One exception: after a reconnection, values too
+   large for the machine's snapshot arrive one by one.)
+3. If the method raises, or returns anything else (a wrong number of values, an unknown
+   key), **every** parameter gets quality `error` with the same message, so
+   [`unreliable()`](rules.md#failing-safe-unreliable) is true for each.
+
+`every` belongs to the reader (default 1.0): declaring it on one of the parameters as well is
+an error when the class is defined. So is a parameter with two readers, be it two `@reads`
+or a `@reads` and a `read_x()`. Changing the poll interval of one of the parameters at runtime
+changes the reader's, hence that of all of them.
+
+A `Setting` can be read back this way too; writes still go through `write_x()`. A subclass
+that overrides the method without decorating it again (a simulated device, say) keeps the
+declaration.
+
+The [DAQ example](../examples/daq.md) reads its four health parameters from one status call.
+
 ## Setting
 
 A `Setting` has the options of a `Monitored`, plus:
@@ -86,7 +133,8 @@ command: in line with the others (behind a command that is running, unless the s
 
 Any failure in 2–4 raises **`SettingRejected`** with a readable message, before the
 instrument is touched. A setting is not polled unless it has a `read_x()` and an `every`, in
-which case the actual value is read back.
+which case the actual value is read back, or a
+[`@reads`](#reading-several-parameters-at-once) method reads it back with other parameters.
 
 
 ### Adjusting a setting while a command runs
@@ -189,6 +237,9 @@ it hosts — that is how the [exporters](exporters.md) work:
 ```python
 runtime.on_parameter_change(lambda change: print(change.machine, change.param, change.value))
 ```
+
+It is called once per parameter, also for the parameters of one `@reads` method: use the value
+it is given, since the machine's other parameters may be about to change too.
 
 ## Names to avoid
 

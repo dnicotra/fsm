@@ -165,6 +165,10 @@ lost = ok.to(alarm).when(chiller.params.temp.unreliable())            # another 
 | a child the parent excluded | unknown | false |
 | a parameter the machine does not have (a typo) | unknown | **true** |
 
+When one [`@reads`](parameters.md#reading-several-parameters-at-once) method reads several
+parameters and fails, `unreliable()` is true for each of them. If only one of its values is
+bad, it is true for that one.
+
 So start-ups and reconnections don't trip, and a dead or blind sensor does. A *frozen*
 reading (a driver call that hangs) keeps its last value with quality `ok`, and
 `unreliable()` cannot tell it from a stable one. That is one more reason for hardware
@@ -187,7 +191,7 @@ move to a transitional state, and let a rule end it:
 ```python
 configure  = idle.to(configuring)
 configured = configuring.to(ready).when(daq_state.equals("READY"))
-failed     = configuring.to(error).when(daq_state.equals("ERROR"))
+failed     = configuring.to(error).when(daq_state.equals("ERROR") | daq_state.unreliable())
 
 def on_configure(self) -> None:
     self.daq.call("configure")          # returns at once
@@ -216,7 +220,9 @@ there are limits nothing in labfsm can remove:
 - **a process that dies takes its rules with it**, and cannot act on its hardware. The
   others notice after three missed heartbeats (3 s by default);
 - **a reading is only as fresh as its poll**: with `every=1.0` a trip can take a second;
-  Python, the OS and the network give no real-time guarantee;
+  Python, the OS and the network give no real-time guarantee. Two readings polled by
+  separate readers can also be up to a period apart: a rule that compares them needs them
+  read by one `@reads` method;
 - **a driver call that hangs** freezes that machine's readings and callbacks;
 - **a normal stop** runs `fsm_shutdown()`; **a crash** runs nothing.
 

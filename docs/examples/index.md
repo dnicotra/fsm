@@ -11,7 +11,7 @@ runs in CI exactly as shown here, and can be started three ways: as a script, wi
 | [HV ramp](ramp.md) | a long blocking ramp that a trip, `ramp_down` or `abort` interrupts; `fsm_sleep()` | `HV` |
 | [HV crate](crate.md) | `Children` with 16 instances, aggregates, concurrent commands, `exclude` | `CRATE`, `HV` |
 | [Serial instrument](instrument.md) | a real-driver pattern: SCPI on pyserial, locking, lost links, `reconnect()`, `deploy.yaml` | `BENCH` |
-| [DAQ integration](daq.md) | a separate acquisition process, transitional states, run numbers, conditions in the data | `RUN`, `DAQ`, `BIAS` |
+| [DAQ integration](daq.md) | a separate acquisition process, one call read into several parameters (`@reads`), transitional states, run numbers, conditions in the data | `RUN`, `DAQ`, `BIAS` |
 | [The example lab](lab.md) | everything together, with a synoptic UI | `LAB`, `PSU`, `TEMP`, `DAQ`, `HV` |
 
 ```console

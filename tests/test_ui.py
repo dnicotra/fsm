@@ -15,12 +15,15 @@ from typing import Any
 import httpx
 import pytest
 import websockets
+from statemachine import State
 
-from labfsm import DomainRuntime
+from labfsm import DistributedStateMachine, DomainRuntime, Monitored, reads
+from labfsm.readers import reader_state
 from labfsm.transport.memory import MemoryBus
 from labfsm.ui.app import UIServers, serve_ui
 
 from .conftest import LAB_DIR, _free_port
+from .helpers import eventually
 
 
 @pytest.fixture
@@ -208,6 +211,37 @@ async def test_hot_reload(ui: UIServers) -> None:
             assert "new one" in (await http.get(base(ui) + "/p/extra")).text
     finally:
         await ws.close()
+
+
+async def test_local_view_shows_the_stats_of_each_parameters_reader() -> None:
+    class Board(DistributedStateMachine, domain="BRD"):
+        idle = State(initial=True, final=True)
+        online = Monitored(bool)
+        label = Monitored(str)
+        total = Monitored(int, every=None)
+
+        @reads(online, label, every=77.0)
+        def read_board(self) -> tuple[bool, str]:
+            return True, "b0"
+
+    runtime = DomainRuntime(MemoryBus().transport(), [Board], hb_interval=0.2)
+    await runtime.start()
+    servers = await serve_ui(runtime, "127.0.0.1", _free_port(), _free_port(), None)
+    try:
+        machine = runtime.machine("BRD::Board")
+        await eventually(lambda: reader_state(machine, "read_board").polls == 1)
+        async with httpx.AsyncClient(base_url=base(servers, local=True)) as http:
+            page = (await http.get("/local/fragment")).text
+        rows = {
+            name: re.search(rf"<td>{name}</td>.*?</tr>", page, re.S)[0]  # type: ignore[index]
+            for name in ("online", "label", "total")
+        }
+        for name in ("online", "label"):
+            assert 'value="77.0"' in rows[name] and "<td>1 / 0</td>" in rows[name]
+        assert "set_poll" not in rows["total"] and "<td>0 / 0</td>" in rows["total"]
+    finally:
+        await servers.stop()
+        await runtime.stop()
 
 
 async def test_local_expert_actions(ui: UIServers) -> None:

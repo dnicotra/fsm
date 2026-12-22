@@ -134,8 +134,9 @@ $ python examples/lab/drive.py nats://127.0.0.1:4222    # against the processes 
 - **Interruptible commands**: a long command doesn't freeze its machine. Rules keep
   running and interrupt it (a trip in the middle of a ramp), `stop = (...).interrupts()`
   doesn't wait in line, and `abort` cuts it short.
-- **Parameters belong to machines**: `Monitored` (polled), `Setting` (validated writes),
-  with units, limits and a quality (`ok`, `stale`, `error`) that rules take into account.
+- **Parameters belong to machines**: `Monitored` (polled from `read_x()`, or several per
+  hardware call with `@reads`), `Setting` (validated writes), with units, limits and a
+  quality (`ok`, `stale`, `error`) that rules take into account.
 - **Real hardware**: blocking drivers run in one worker thread per machine;
   `fsm_resume()` picks up the hardware's state after a restart, `fsm_shutdown()` leaves it
   safe on a normal stop.
@@ -173,7 +174,7 @@ The full documentation is at **<https://dnicotra.github.io/labfsm/>**:
 | [`examples/ramp`](https://github.com/dnicotra/labfsm/blob/main/examples/ramp/hv_ramp.py) | a long ramp that a trip, `ramp_down` or `abort` interrupts |
 | [`examples/crate`](https://github.com/dnicotra/labfsm/blob/main/examples/crate/crate.py) | 16 HV channels coordinated with `Children` |
 | [`examples/instrument`](https://github.com/dnicotra/labfsm/blob/main/examples/instrument/bench_psu.py) | a SCPI instrument on a serial port |
-| [`examples/daq`](https://github.com/dnicotra/labfsm/blob/main/examples/daq/daq_machine.py) | wrapping a separate DAQ process |
+| [`examples/daq`](https://github.com/dnicotra/labfsm/blob/main/examples/daq/daq_machine.py) | wrapping a separate DAQ process; one status call read into four parameters |
 | [`examples/lab`](https://github.com/dnicotra/labfsm/blob/main/examples/lab/lab.py) | everything together, with a synoptic UI |
 
 To build the documentation locally: `uv run --only-group docs mkdocs serve`.

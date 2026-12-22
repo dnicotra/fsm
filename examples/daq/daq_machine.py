@@ -29,7 +29,7 @@ from typing import Any
 
 from statemachine import State
 
-from labfsm import Child, DistributedStateMachine, Monitored, Setting, Tree, instance
+from labfsm import Child, DistributedStateMachine, Monitored, Setting, Tree, instance, reads
 
 
 class DaqClient:
@@ -65,39 +65,29 @@ class Digitizer(DistributedStateMachine, domain="DAQ", name="digitizer"):
     stop = running.to(stopping)
     reset = error.to(idle)
 
-    daq_state = Monitored(str, every=0.2, default="UNKNOWN")  # the DAQ's own word
-    event_count = Monitored(int, unit="evt", every=0.5)
-    rate = Monitored(float, unit="Hz", every=0.5)
-    current_file = Monitored(str, every=0.5)  # a pointer to the data, not the data
+    # health, all read by one status call: see read_status()
+    daq_state = Monitored(str, default="UNKNOWN")  # the DAQ's own word
+    event_count = Monitored(int, unit="evt")
+    rate = Monitored(float, unit="Hz")
+    current_file = Monitored(str)  # a pointer to the data, not the data
     trigger = Setting(float, unit="mV", range=(1, 500), default=25.0, allowed_in=["idle", "ready"])
 
     configured = configuring.to(ready).when(daq_state.equals("READY"))
     stopped = stopping.to(ready).when(daq_state.equals("READY"))
     failed = (configuring.to(error) | running.to(error) | stopping.to(error)).when(
-        daq_state.equals("ERROR") | daq_state.equals("UNREACHABLE")
+        daq_state.equals("ERROR") | daq_state.unreliable()  # it says so, or does not answer
     )
 
     def __init__(self, host: str = "127.0.0.1", port: int = 7531) -> None:
         self.daq = DaqClient(host, port)
-        self.last: dict[str, Any] = {}
         super().__init__()
 
-    def read_daq_state(self) -> str:  # one status call feeds the other readers
-        try:
-            self.last = self.daq.call("status")
-        except OSError:
-            self.last = {}
-            return "UNREACHABLE"
-        return str(self.last["state"])
-
-    def read_event_count(self) -> int:
-        return int(self.last.get("events", 0))
-
-    def read_rate(self) -> float:
-        return float(self.last.get("rate", 0.0))
-
-    def read_current_file(self) -> str:
-        return str(self.last.get("file", ""))
+    @reads(daq_state, event_count, rate, current_file, every=0.2)
+    def read_status(self) -> tuple[str, int, float, str]:
+        # one call, one consistent set of values; if it raises (the DAQ is gone), all four
+        # get quality `error`, and the `failed` rule sees it
+        status = self.daq.call("status")
+        return status["state"], status["events"], status["rate"], status["file"]
 
     def on_configure(self) -> None:  # returns at once; the `configured` rule ends it
         self.daq.call("configure", trigger=self.trigger)

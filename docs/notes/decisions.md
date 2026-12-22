@@ -309,3 +309,30 @@ call: with an `async` callback it runs between the callback's awaits, with a blo
 inside its next `fsm_sleep()` (D17's yield point), and with a blocking callback that does
 not cooperate only when that returns. It interrupts nothing. `ParamMeta.immediate` tells
 UIs and the CLI.
+
+## D23 — the reader is the unit of polling
+
+One hardware call often yields several values. Polling was per parameter, so the only way to
+publish them all was to assign `self.other = ...` inside another parameter's reader: when
+that reader raised, `other` kept quality `ok` (and `unreliable()` stayed false), a bad value
+for `other` marked the wrong parameter, and `other` had no poll interval.
+
+So the runtime polls *readers* (`labfsm/readers.py`): a method, its outputs, its interval. A
+`read_<name>` method is a reader with one output; `@reads(a, b, every=...)` declares one with
+several. Readers are collected, and conflicts refused, when the class is defined. There is
+one poll loop, and the interval and statistics live in `ReaderState`.
+
+The outputs are checked one by one in the worker thread (or on the loop, for an `async`
+reader with small values), then published in one event-loop step: rules run in another task,
+so they see all of them or none.
+
+Related machines must see the same. On the bus each parameter keeps its own message, but the
+messages of one read are marked `ParamMsg.more`, all but the last, and a proxy holds them
+until the last arrives. Without it, a parent on NATS saw a half-updated group on about every
+other rule evaluation when one output was a 450 kB array (hardly ever with small values,
+which arrive back to back). One combined message was rejected: values that fit on the bus one
+by one may not fit together, an older proxy would skip it and resynchronise after every read,
+and tools subscribed to a parameter's subject would lose it. A lost message is a sequence gap
+as before, and the snapshot replaces whatever was held. An older proxy ignores the field and
+applies the messages one by one. Two exceptions remain: values too large for the snapshot are
+fetched one by one, and reads of different machines are independent.

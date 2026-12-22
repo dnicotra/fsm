@@ -62,7 +62,7 @@ share an instrument bus, say) in the same domain. Each domain sends its own hear
 flowchart LR
     cmds(["commands, setting writes"]) --> Q["scheduler"] --> W["machine logic<br/>(event loop)"]
     W --> T["worker thread<br/>(your blocking calls)"]
-    P["pollers<br/>read_x() every N s"] --> T
+    P["readers<br/>read_x(), @reads<br/>every N s"] --> T
     W --> O["outbox"] --> pub(["state and parameter<br/>publications"])
     rel(["changes of related machines"]) --> R["rule evaluation"] --> Q
 ```
@@ -72,11 +72,12 @@ flowchart LR
   publishing its state and evaluating its rules: a rule that becomes enabled, an event
   marked `.interrupts()` (like `stop`) or an `abort` interrupts the command
   ([Long commands and interruption](guides/commands.md)).
-- **One worker thread per machine.** Plain (non-`async`) callbacks, `read_x()` and
+- **One worker thread per machine.** Plain (non-`async`) callbacks, readers and
   `write_x()` run there, so a driver that blocks for a second holds up only its own machine.
   Calls to one instrument never run concurrently, which is what most drivers expect.
 - **An ordered outbox.** State and parameter updates are published in order, each with a
-  sequence number.
+  sequence number. The values of one [`@reads`](guides/parameters.md#reading-several-parameters-at-once)
+  call are applied together by every machine that receives them.
 
 ## Relationships and proxies
 
@@ -107,8 +108,8 @@ See [Rules and interlocks](guides/rules.md).
 
 ## Parameters
 
-`Monitored` values are polled from `read_x()`; `Setting` values are validated, then written
-with `write_x(value)`. Both carry a unit, a quality (`ok`, `stale`, `error`) and a
+`Monitored` values are polled from `read_x()`, or several at once from a method decorated
+with `@reads`; `Setting` values are validated, then written with `write_x(value)`. Both carry a unit, a quality (`ok`, `stale`, `error`) and a
 timestamp, and are published when they change. See [Parameters](guides/parameters.md).
 
 ## Liveness: DEAD and UNKNOWN

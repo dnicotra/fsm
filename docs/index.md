@@ -118,7 +118,8 @@ as guards, and never fire on stale information.
 :material-gauge: **Parameters**
 { .card }
 
-`Monitored` values polled from your driver, `Setting`s validated before they reach it,
+`Monitored` values polled from your driver, one by one or several per call, `Setting`s
+validated before they reach it,
 with units, limits, quality and live trends.
 
 :material-lan-disconnect: **Robust distribution**
