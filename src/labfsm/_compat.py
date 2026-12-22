@@ -14,6 +14,8 @@
    through the callback specs.
 5. Guard-aware enabled events from inside the event loop (:func:`enabled_event_ids`),
    through the engine.
+6. Which event the machine itself refused (:func:`refused_event`), through the machine
+   that the library's event objects are bound to.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from statemachine import State
+from statemachine.exceptions import TransitionNotAllowed
 from statemachine.transition_list import TransitionList
 
 if TYPE_CHECKING:
@@ -39,6 +42,7 @@ __all__ = [
     "action_callback_names",
     "enabled_event_ids",
     "interrupts",
+    "refused_event",
     "when",
 ]
 
@@ -154,6 +158,20 @@ async def enabled_event_ids(machine: Any) -> set[str]:
     if inspect.isawaitable(result):
         result = await result
     return {ev.id for ev in result}
+
+
+def refused_event(machine: Any, err: Exception) -> str | None:
+    """The id of the event that ``machine`` refused, if ``err`` is its own
+    ``TransitionNotAllowed``; ``None`` for any other error, including the refusal of another
+    machine that one of its callbacks commanded.
+
+    Args:
+        machine: A python-statemachine machine.
+        err: An exception raised by its ``send()``.
+    """
+    if not isinstance(err, TransitionNotAllowed) or err.event is None:
+        return None
+    return str(err.event.id) if getattr(err.event, "_sm", None) is machine else None
 
 
 class _WhenBuilder:
