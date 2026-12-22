@@ -17,6 +17,7 @@ from types import EllipsisType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, get_args, get_origin
 
 from pydantic import TypeAdapter, ValidationError
+from statemachine.exceptions import InvalidDefinition
 
 from .errors import SettingRejected
 from .messages import ParamMeta, Quality
@@ -45,6 +46,43 @@ class ParamState:
     """The value cannot be published (bigger than the bus's ``max_payload``)."""
     packed_only: bool = False
     """A large value kept encoded only (``value`` is ``None``; decoded on access)."""
+
+
+def state_ids(option: str, states: Sequence[str] | None) -> tuple[str, ...] | None:
+    """Check the form of a ``polled_in`` or ``allowed_in`` option (:func:`check_states`
+    checks the names, once the class is defined).
+
+    Args:
+        option: Name of the option, for the error message.
+        states: State ids, or ``None``.
+    """
+    if states is None:
+        return None
+    ids = () if isinstance(states, str) else tuple(states)
+    if not ids or not all(isinstance(i, str) for i in ids):
+        raise TypeError(f"{option}= takes a list of state ids, not {states!r}")
+    return ids
+
+
+def check_states(cls: type, attr: str, option: str, states: Sequence[str] | None) -> None:
+    """Refuse an option that names a state its machine class does not have.
+
+    Args:
+        cls: The machine class.
+        attr: The attribute that has the option, for the error message.
+        option: Name of the option.
+        states: The option's state ids, or ``None``.
+
+    Raises:
+        InvalidDefinition: a state is unknown.
+    """
+    known = {s.id for s in getattr(cls, "states_map", {}).values()}
+    unknown = [s for s in states or () if s not in known]
+    if unknown and known:  # no states: a base class that leaves them to its subclasses
+        raise InvalidDefinition(
+            f"{cls.__name__}.{attr}: {option} names {unknown[0]!r}, which is not a state of "
+            f"the class (states: {', '.join(sorted(known))})"
+        )
 
 
 def _type_name(tp: Any) -> str:
@@ -99,6 +137,7 @@ class Param(ParamPredicates, Generic[T]):
         description: str | None = None,
         limits: tuple[float, float] | None = None,
         every: float | EllipsisType | None = ...,
+        polled_in: Sequence[str] | None = None,
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
@@ -113,6 +152,8 @@ class Param(ParamPredicates, Generic[T]):
             every: Polling period of ``read_<name>()`` in seconds (``None``: not polled).
                 Not allowed on a parameter read by a :func:`~labfsm.reads` method, which
                 has its own.
+            polled_in: State ids in which ``read_<name>()`` is polled (``None``: any
+                state). Not allowed with a :func:`~labfsm.reads` method either.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first read or write.
         """
@@ -122,6 +163,7 @@ class Param(ParamPredicates, Generic[T]):
         self.limits = limits
         self.every_declared = not isinstance(every, EllipsisType)
         self.every = self.default_every if isinstance(every, EllipsisType) else every
+        self.polled_in = state_ids("polled_in", polled_in)
         self.deadband = deadband
         self.default = default
         self.name = ""
@@ -331,6 +373,10 @@ class Monitored(Param[T]):
     When one hardware call yields several values, read them with one method decorated with
     :func:`~labfsm.reads` instead of ``read_<name>()``. That reader has the polling period:
     do not declare ``every`` here. If it raises, all its parameters get quality ``"error"``.
+
+    With ``polled_in`` the value is read only while the machine is in one of those states,
+    at once on entering them. In the others it keeps its last value with quality
+    ``"inactive"``: comparisons on it are unknown and ``unreliable()`` is false.
     """
 
     kind = "monitored"
@@ -344,6 +390,7 @@ class Monitored(Param[T]):
         description: str | None = None,
         limits: tuple[float, float] | None = None,
         every: float | EllipsisType | None = ...,
+        polled_in: Sequence[str] | None = None,
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
@@ -357,6 +404,8 @@ class Monitored(Param[T]):
             every: Polling period of ``read_<name>()`` in seconds (default: 1.0;
                 ``None``: never polled; the machine assigns the value itself). Not allowed
                 on a parameter read by a :func:`~labfsm.reads` method, which has its own.
+            polled_in: State ids in which it is polled (``None``: any state). Like
+                ``every``, it goes on the :func:`~labfsm.reads` method if there is one.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first read.
         """
@@ -366,6 +415,7 @@ class Monitored(Param[T]):
             description=description,
             limits=limits,
             every=every,
+            polled_in=polled_in,
             deadband=deadband,
             default=default,
         )
@@ -397,6 +447,7 @@ class Setting(Param[T]):
         allowed_in: Sequence[str] | None = None,
         limits: tuple[float, float] | None = None,
         every: float | EllipsisType | None = ...,
+        polled_in: Sequence[str] | None = None,
         deadband: float | None = None,
         default: Any = None,
         immediate: bool = False,
@@ -414,6 +465,9 @@ class Setting(Param[T]):
             every: Period in seconds of reading the value back with ``read_<name>()``
                 (default: ``None``, not read back). Not allowed on a setting read back by
                 a :func:`~labfsm.reads` method, which has its own.
+            polled_in: State ids in which it is read back (``None``: any state). In the
+                others the setting keeps its value and quality ``"ok"``, like one that is
+                not read back.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first write.
             immediate: Write at once even while a command is running.
@@ -424,11 +478,13 @@ class Setting(Param[T]):
             description=description,
             limits=limits,
             every=every,
+            polled_in=polled_in,
             deadband=deadband,
             default=default,
         )
         self.range = range
-        self.allowed_in = list(allowed_in) if allowed_in is not None else None
+        states = state_ids("allowed_in", allowed_in)
+        self.allowed_in = None if states is None else list(states)
         self.immediate = immediate
 
     def validate(self, value: Any, active_states: set[str]) -> Any:

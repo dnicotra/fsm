@@ -37,14 +37,15 @@ at once with "no responders" instead of timing out.
 
 `ParamMsg`
 :   `machine`, `param`, `packed` (the value, msgpack-encoded), `seq`, `ts`, `quality`
-    (`ok`, `stale`, `error`), `error`, `epoch`, `more`. The parameters updated by one
+    (`ok`, `error`, or `inactive`: not polled in the machine's state), `error`, `epoch`, `more`. The parameters updated by one
     `@reads` method are published one message each, with consecutive `seq`; `more` is true
     on all but the last, and a proxy applies them together when the last arrives.
 
 `CommandMsg`
 :   `machine`, `kind` (`event`, `set`, `control`), `event`, `kwargs`, `sender`,
     `owner_token`, `from_parent`, `id`. The reply has `ok`, `new_state`, `error_type`
-    (`CommandInterrupted` among others), `error_msg`, `result`, `ignored`, and
+    (`CommandInterrupted` among others), `error_msg`, `failed_event` (an event
+    queued by a callback, if it is the one that failed), `result`, `ignored`, and
     `interrupted` (a rule cut the callbacks short after the transition happened).
     Control actions: `exclude`, `include`, `manual`, `abort`, and in the local view
     `force_state`, `set_poll`, `reconnect`.

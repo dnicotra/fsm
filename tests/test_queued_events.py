@@ -20,6 +20,8 @@ from labfsm import (
 from labfsm.messages import StateMsg
 from labfsm.testing import TreeFactory
 
+from .helpers import eventually
+
 
 class Board(DistributedStateMachine, domain="BRD"):
     absent = State(initial=True)
@@ -116,6 +118,9 @@ async def test_after_a_command(
     with pytest.raises(expected) as info:
         await board.send("find")
     assert f"queued event {queued!r} failed: {text}" in str(info.value)
+    if isinstance(info.value, TransitionNotAllowed):
+        assert info.value.event is not None
+        assert info.value.event.id == queued
     await board.wait_for(state)
     assert seen[-1].state == state
     assert (seen[0].event, seen[0].source, seen[0].sender) == ("find", "absent", "alice")
@@ -156,12 +161,81 @@ async def test_state_is_published_before_the_next_rule(tree_factory: TreeFactory
     assert [(m.event, m.state) for m in seen] == [("board_found", "found"), ("trip", "fault")]
 
 
+@pytest.mark.parametrize("queues", [True, False])
+async def test_transitions_that_then_fail_count_for_the_loop_limit(
+    tree_factory: TreeFactory, queues: bool
+) -> None:
+    """Two rules chase each other. Each transition happens, then something fails: a queued
+    event, or the rule's own ``after_`` callback. If those did not count, each round would
+    end after two transitions and trigger the next one, for ever."""
+
+    class Chase(DistributedStateMachine, domain="CHS"):
+        ping = State(initial=True)
+        pong = State()
+        armed = Setting(bool, default=False)
+        always = predicate(lambda m: bool(m.armed), "armed")
+        go = ping.to(pong).when(always)
+        back = pong.to(ping).when(always)
+        broken = pong.to(ping) | ping.to(pong)
+
+        async def fail(self) -> None:
+            if not queues:
+                raise RuntimeError("no")
+            await self.send("broken")
+
+        after_go = after_back = fail
+
+        async def on_broken(self) -> None:
+            raise RuntimeError("no")
+
+    tree = await tree_factory(Chase)
+    chase = await tree.get("CHS::Chase")
+    host = tree.host("CHS::Chase")
+    await chase.params.armed.set(True)
+    await eventually(lambda: host.rules_halted)
+    assert "more than 32 automatic transitions" in host.rule_errors[0]
+    await chase.params.armed.set(False)  # a command: rules are on again
+    assert not host.rules_halted
+
+
+async def test_a_rule_refused_by_another_machine_is_logged(tree_factory: TreeFactory) -> None:
+    """The refusal of a rule's own event by a guard is normal and stays silent; that of a
+    command its callback sends to another machine is an error."""
+
+    class Boss(DistributedStateMachine, domain="BOS"):
+        idle = State(initial=True)
+        done = State()
+        helper = Child("HLP::Helper")
+        armed = Setting(bool, default=False)
+        always = predicate(lambda m: bool(m.armed), "armed")
+        guarded = idle.to(done, cond="never").when(always)
+        finish = idle.to(done).when(always)
+        back = done.to(idle)
+
+        def never(self) -> bool:
+            return False
+
+        async def on_finish(self) -> None:
+            await self.helper.send("stop")  # it is idle
+
+    tree = await tree_factory(Boss, Helper)
+    boss = await tree.get("BOS::Boss")
+    await boss.params.armed.set(True)
+    await tree.settle()
+    assert boss.state == "idle"
+    assert set(errors(tree, "BOS::Boss")) == {
+        "automatic 'finish' failed: TransitionNotAllowed: Can't Stop when in Idle."
+    }
+
+
 async def test_errors_of_the_sent_event_keep_its_name(tree_factory: TreeFactory) -> None:
     tree = await tree_factory(Board, Helper)
     board = await tree.get("BRD::Board")
     with pytest.raises(TransitionNotAllowed) as refused:
         await board.send("lost")
     assert "queued" not in str(refused.value)
+    assert refused.value.event is not None
+    assert refused.value.event.id == "lost"
     with pytest.raises(RemoteError):
         await board.send("find")  # leaves the machine in found
     with pytest.raises(RemoteError) as failed:

@@ -32,7 +32,7 @@ from ._compat import (
     make_offloaded,
 )
 from .errors import CommandInterrupted
-from .params import Param, param_state
+from .params import Param, Setting, check_states, param_state
 from .proxies import (
     ChildProxy,
     ChildrenProxy,
@@ -292,7 +292,7 @@ def publish_param(
         machine: The machine that has the parameter.
         name: Parameter name.
         value: New value, already coerced to the parameter's type.
-        quality: ``"ok"`` or ``"error"``.
+        quality: ``"ok"``, ``"error"``, or ``"inactive"`` (not polled in this state).
         error: Error message when quality is ``"error"``, else ``None``.
         packed: ``value`` already encoded, if done.
         changed: Whether ``value`` differs from the last one, if already compared.
@@ -313,6 +313,8 @@ def publish_param(
             )
         )
         return True
+    if host is not None:
+        host.sync_polling()  # a value assigned on entering a state is not marked inactive after
     param: Param[Any] = type(machine).fsm_params[name]
     st = param_state(machine, name)
     if changed is None:
@@ -431,6 +433,9 @@ class DistributedMeta(StateMachineMetaclass):
                 raise InvalidDefinition(
                     f"{name}.{attr}: the name is used by python-statemachine; rename it"
                 )
+        for key, param in params.items():
+            if isinstance(param, Setting):
+                check_states(cls, key, "allowed_in", param.allowed_in)
         cls.fsm_params = params
         cls.fsm_readers = collect_readers(cls, params)
         cls.fsm_relationships = rels

@@ -15,7 +15,9 @@ from typing import Any, Literal, TypeVar
 import msgpack
 from pydantic import BaseModel, ConfigDict, Field
 
-Quality = Literal["ok", "stale", "error"]
+Quality = Literal["ok", "error", "inactive", "stale"]
+"""``inactive``: not polled in the machine's current state (``polled_in``). ``stale``: the
+machine is DEAD or UNKNOWN; set by the proxy, never published."""
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -47,6 +49,8 @@ class ParamMeta(BaseModel):
     reader: str | None = None
     """Name of the method that reads the parameter; parameters read by the same call share
     it (``None``: the parameter has no reader)."""
+    polled_in: list[str] | None = None
+    """States in which ``reader`` is polled (``None``: any state)."""
     immediate: bool = False
     """A setting written at once, without waiting for a running command."""
 
@@ -260,6 +264,8 @@ class CommandReply(BaseModel):
     new_state: str | None = None
     error_type: str | None = None
     error_msg: str | None = None
+    failed_event: str | None = None
+    """The event that failed, if it is not the command's but one that a callback queued."""
     ignored: bool = False
     result: Any = None
     interrupted: str | None = None

@@ -9,13 +9,13 @@ without knowing how they were declared.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from statemachine.exceptions import InvalidDefinition
 
-from .params import Param
+from .params import Param, check_states, state_ids
 
 __all__ = ["Reader", "ReaderState", "collect_readers", "reader_of", "reader_state", "reads"]
 
@@ -36,6 +36,8 @@ class Reader:
     """Declared polling period in seconds (``None``: not polled)."""
     single: bool = False
     """A plain ``read_<name>()``: what it returns *is* the value of its only output."""
+    polled_in: tuple[str, ...] | None = None
+    """Ids of the states in which it is polled (``None``: any state)."""
 
     def bind(self, machine: Any) -> Callable[[], Any]:
         """The callable that performs the read on ``machine``.
@@ -100,9 +102,14 @@ class _Reads:
 
     params: tuple[Param[Any] | str, ...]
     every: float | None
+    polled_in: tuple[str, ...] | None = None
 
 
-def reads(*params: Param[Any] | str, every: float | None = 1.0) -> Callable[[F], F]:
+def reads(
+    *params: Param[Any] | str,
+    every: float | None = 1.0,
+    polled_in: Sequence[str] | None = None,
+) -> Callable[[F], F]:
     """Make a method the reader of several parameters, for hardware calls that yield
     several values at once::
 
@@ -128,18 +135,21 @@ def reads(*params: Param[Any] | str, every: float | None = 1.0) -> Callable[[F],
     * if the method raises, or returns anything else (a wrong number of values, an unknown
       key, another type), every parameter gets quality ``"error"`` with the same message.
 
-    The interval belongs to the reader: declaring ``every`` on one of its parameters is an
-    error when the class is defined, and so is a parameter with two readers (``read_<name>``
-    counts as one). A :class:`~labfsm.Setting` may be read back this way; it is still
-    written by ``write_<name>``. A subclass that overrides the method without decorating it
-    again keeps the declaration.
+    The interval and the states belong to the reader: declaring ``every`` or ``polled_in``
+    on one of its parameters is an error when the class is defined, and so is a parameter
+    with two readers (``read_<name>`` counts as one). A :class:`~labfsm.Setting` may be read
+    back this way; it is still written by ``write_<name>``. A subclass that overrides the
+    method without decorating it again keeps the declaration.
 
     Args:
         *params: The parameters the method reads: the descriptors declared in the class
             body, or their names.
         every: Polling period in seconds (``None``: not polled until an interval is set at
             runtime).
+        polled_in: State ids in which the method is polled (``None``: any state). See
+            :class:`~labfsm.Monitored` for what happens in the others.
     """
+    states = state_ids("polled_in", polled_in)
     if not params:
         raise TypeError("reads() needs at least one parameter")
     for p in params:
@@ -147,7 +157,7 @@ def reads(*params: Param[Any] | str, every: float | None = 1.0) -> Callable[[F],
             raise TypeError(f"reads() takes parameters or their names, not {p!r}")
 
     def mark(fn: F) -> F:
-        setattr(fn, _MARK, _Reads(params, every))
+        setattr(fn, _MARK, _Reads(params, every, states))
         return fn
 
     return mark
@@ -162,7 +172,8 @@ def collect_readers(cls: type, params: Mapping[str, Param[Any]]) -> dict[str, Re
 
     Raises:
         InvalidDefinition: a reader of an unknown parameter, a parameter with two readers,
-            or ``every`` declared on an output of a :func:`reads` method.
+            ``every`` or ``polled_in`` declared on an output of a :func:`reads` method, or
+            a ``polled_in`` state that the class does not have.
     """
     declared: dict[str, _Reads] = {}
     for klass in reversed(cls.__mro__):
@@ -196,20 +207,28 @@ def collect_readers(cls: type, params: Mapping[str, Param[Any]]) -> dict[str, Re
                     f"{cls.__name__}.{name}: every= belongs to its reader, "
                     f"@reads(..., every=...) on {attr}()"
                 )
+            if params[name].polled_in is not None:
+                raise InvalidDefinition(
+                    f"{cls.__name__}.{name}: polled_in= belongs to its reader, "
+                    f"@reads(..., polled_in=...) on {attr}()"
+                )
         if len(set(outputs)) != len(outputs):
             raise InvalidDefinition(f"{cls.__name__}.{attr}: @reads names a parameter twice")
-        claim(Reader(attr, outputs, spec.every))
+        claim(Reader(attr, outputs, spec.every, polled_in=spec.polled_in))
     for name, param in params.items():
         attr = f"read_{name}"
         if attr not in declared:
             if callable(getattr(cls, attr, None)):
-                claim(Reader(attr, (name,), param.every, single=True))
+                claim(Reader(attr, (name,), param.every, True, param.polled_in))
         elif name not in owners or owners[name].name != attr:
             raise InvalidDefinition(
                 f"{cls.__name__}.{attr}: the name says it reads {name!r}, but its @reads does "
                 "not; rename the method"
             )
-    return {owners[name].name: owners[name] for name in params if name in owners}
+    readers = {owners[name].name: owners[name] for name in params if name in owners}
+    for reader in readers.values():
+        check_states(cls, reader.name, "polled_in", reader.polled_in)
+    return readers
 
 
 def reader_of(cls: Any, param: str) -> Reader | None:

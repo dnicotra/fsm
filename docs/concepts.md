@@ -109,7 +109,7 @@ See [Rules and interlocks](guides/rules.md).
 ## Parameters
 
 `Monitored` values are polled from `read_x()`, or several at once from a method decorated
-with `@reads`; `Setting` values are validated, then written with `write_x(value)`. Both carry a unit, a quality (`ok`, `stale`, `error`) and a
+with `@reads`; `Setting` values are validated, then written with `write_x(value)`. Both carry a unit, a quality (`ok`, `error`, `inactive`, `stale`) and a
 timestamp, and are published when they change. See [Parameters](guides/parameters.md).
 
 ## Liveness: DEAD and UNKNOWN

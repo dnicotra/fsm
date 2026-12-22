@@ -30,7 +30,7 @@ Every machine gets:
 
     | parameter | widget |
     |---|---|
-    | `Monitored` | value with unit; red outside `limits` or on error, grey when stale |
+    | `Monitored` | value with unit; red outside `limits` or on error, grey when stale or not polled in this state |
     | `Setting(float)`, `Setting(int)` | number input, checked against `range` before it is sent |
     | `Setting(Enum)`, `Setting(Literal[...])` | drop-down list |
     | `Setting(bool)` | checkbox |

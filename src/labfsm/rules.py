@@ -46,9 +46,9 @@ class Predicate(FunctionLike):
     """Condition over a machine instance, in three-valued (Kleene) logic.
 
     :meth:`evaluate` returns ``True``, ``False`` or ``None`` (unknown: the information it
-    needs is stale — a relationship ``UNKNOWN``, a parameter with quality ``stale`` or
-    ``error``). ``|``, ``&`` and ``~`` follow Kleene logic, so ``~p`` is unknown when ``p``
-    is. Rules fire, and guards pass, only on a definite ``True``.
+    needs is stale — a relationship ``UNKNOWN``, a parameter with quality ``stale``,
+    ``error`` or ``inactive``). ``|``, ``&`` and ``~`` follow Kleene logic, so ``~p`` is
+    unknown when ``p`` is. Rules fire, and guards pass, only on a definite ``True``.
     """
 
     def __init__(self) -> None:
@@ -509,15 +509,16 @@ class ParamPredicates:
         ``trip = on.to(fault).when(current.above(2.0) | current.unreliable())`` trips when
         the current is too high *or* cannot be read.
 
-        False while the value has simply not been read yet (just after start-up), and for
-        an excluded child. Unknown only while a related machine is being resynchronised
+        False while the value has simply not been read yet (just after start-up), while it
+        is not polled in the machine's state (``polled_in``), and for an excluded child.
+        Unknown only while a related machine is being resynchronised
         (``UNKNOWN``, usually milliseconds), so that a reconnection does not trip.
         """
         return Lambda(self._unreliable, lambda: f"{self.label}.unreliable()")
 
     def _unreliable(self, machine: Any) -> Truth:
         _, quality, _ = self._read(machine)
-        return quality != "ok"
+        return quality not in ("ok", "inactive")
 
 
 class OwnParamRef(ParamPredicates):
@@ -594,7 +595,8 @@ class RuleEngine:
         """Fire automatic transitions until none is enabled.
 
         ``fire(rule)`` sends the rule's event and returns whether a transition happened
-        (``False`` when a guard rejected it). Returns the fired events.
+        (``False`` when a guard rejected it, or a callback failed before it).
+        Returns the fired events.
 
         Args:
             machine: The machine.

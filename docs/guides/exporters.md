@@ -38,6 +38,9 @@ fsm_state{machine="PSU::PowerSupply",state="on"} 1
 | `fsm_param_ok` | `machine`, `param` | 1 if its quality is `ok`, else 0 |
 | `fsm_state` | `machine`, `state` | 1, for the machine's current state |
 
+A parameter [not polled in the current state](parameters.md#polling-only-in-some-states) keeps its
+last value with `fsm_param_ok` 0: an alert on that metric should look at the state too.
+
 Then add the processes to Prometheus's scrape targets:
 
 ```yaml title="prometheus.yml"

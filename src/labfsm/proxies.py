@@ -176,8 +176,9 @@ def raise_for_reply(reply: CommandReply, cmd: CommandMsg) -> None:
         return
     etype, emsg = reply.error_type or "RemoteError", reply.error_msg or ""
     if etype == "TransitionNotAllowed":
+        event = reply.failed_event or cmd.event
         exc = TransitionNotAllowed(
-            SimpleNamespace(name=cmd.event, id=cmd.event),  # type: ignore[arg-type]
+            SimpleNamespace(name=event, id=event),  # type: ignore[arg-type]
             [SimpleNamespace(name=reply.new_state or "?")],  # type: ignore[arg-type]
         )
         exc.args = (emsg,)
@@ -676,7 +677,7 @@ class _RelParamRef(ParamPredicates):
             return True  # no such parameter on that machine: nothing to trust
         if pv.omitted:
             return None  # too large for the snapshot, being fetched
-        return bool(pv.quality != "ok")
+        return pv.quality not in ("ok", "inactive")
 
 
 class _ClassParams:
@@ -886,7 +887,8 @@ class ParamView:
 
     @property
     def quality(self) -> str:
-        """``ok``, ``stale`` (machine DEAD/UNKNOWN) or ``error`` (reader raised)."""
+        """``ok``, ``error`` (reader raised), ``inactive`` (not polled in the machine's
+        state) or ``stale`` (machine DEAD/UNKNOWN)."""
         r = self._proxy._remote
         if r is None or not r.alive or not r.synced:
             return "stale"

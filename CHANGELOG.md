@@ -9,6 +9,21 @@
   with a parameter that has two readers, or `every` on a parameter read by `@reads`, are
   refused. The DAQ example uses it for its status call, and fails safe with `unreliable()`
   instead of a made-up `UNREACHABLE` state.
+- **`polled_in=[...]`** (decision D24) on `Monitored`, `Setting` and `@reads`: poll only in
+  these states, at once on entering them. In the others a monitored value keeps its last
+  value with the new quality `inactive`, so rules do not act on it, and `unreliable()` is
+  false. **Breaking on the bus**: a process running an older version shows a machine that
+  publishes this quality as DEAD; upgrade every process before using `polled_in`.
+- **Breaking**: `Setting(allowed_in=...)` with a state the class does not have is refused when
+  the class is defined, and so is an empty list. A typo used to make the setting read-only in
+  the state meant.
+- When a command fails because of an event queued by a callback, the caller's
+  `TransitionNotAllowed.event` is that event (new field `CommandReply.failed_event`).
+- Fixed: two rules undoing each other, each failing after its transition (in an `after_`
+  callback or a queued event), looped for ever: such transitions did not count for the loop
+  limit. They are now halted like any others.
+- An automatic transition that fails because another machine refused a command of its callback
+  is logged as an error. It used to be silent.
 - Polling is per reader: the poll statistics and the current interval moved from
   `ParamState` to `ReaderState` (`labfsm.readers.reader_state(machine, "read_x")`), and
   `ParamMeta.reader` names the method that feeds a parameter. `read_<name>` methods are

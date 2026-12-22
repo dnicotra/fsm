@@ -7,6 +7,7 @@ from typing import Literal
 
 import pytest
 from statemachine import State
+from statemachine.exceptions import InvalidDefinition
 
 from labfsm import DistributedStateMachine, Monitored, Setting, SettingRejected
 from labfsm.testing import FakeInstrument, TreeFactory
@@ -47,6 +48,17 @@ class Supply(DistributedStateMachine, domain="PSU"):
     def write_v_set(self, value: float) -> None:
         self.writes.append(value)
         self.dev.write(f"VOLT {value}")
+
+
+def test_allowed_in_names_states_of_the_class() -> None:
+    with pytest.raises(InvalidDefinition, match=r"Typo.level: allowed_in names 'of'"):
+
+        class Typo(Supply, domain="BAD"):
+            level = Setting(float, allowed_in=["on", "of"])
+
+    for bad in ("off", []):
+        with pytest.raises(TypeError, match="allowed_in= takes a list of state ids"):
+            Setting(float, allowed_in=bad)  # type: ignore[arg-type]
 
 
 async def test_setting_validation(tree_factory: TreeFactory) -> None:
