@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import time
@@ -48,7 +49,9 @@ def test_send_keeps_text_where_the_event_declares_text() -> None:
 
 def test_send_refuses_timeout_as_an_event_argument() -> None:
     result = CliRunner().invoke(cli_module.app, ["send", "D::m", "start", "timeout=3"])
-    assert result.exit_code == 2 and "--timeout" in result.output
+    assert result.exit_code == 2
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)  # coloured in GitHub Actions
+    assert "--timeout" in text
 
 
 @pytest.mark.nats
