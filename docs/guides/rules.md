@@ -124,8 +124,9 @@ explicit:
 
 - a machine is `DEAD` when its process stopped answering (that's a fact, not a guess);
 - it is `UNKNOWN` while its current state is being fetched;
-- a parameter has quality `stale` (its machine is DEAD or UNKNOWN) or `error` (its reader
-  failed).
+- a parameter has quality `stale` (its machine is DEAD or UNKNOWN, or it is
+  [not polled in the current state](parameters.md#polling-only-in-some-states)) or `error`
+  (its reader failed).
 
 Predicates use **three-valued logic**: on stale information an atom is neither true nor
 false but *unknown*, and
@@ -159,6 +160,7 @@ lost = ok.to(alarm).when(chiller.params.temp.unreliable())            # another 
 |---|---|---|
 | a good value | true or false | false |
 | not read yet (just after start-up) | unknown | false |
+| not polled in the machine's state ([`polled_in`](parameters.md#polling-only-in-some-states)) | unknown | false |
 | its reader raised (quality `error`) | unknown | **true** |
 | its machine is `DEAD` | unknown | **true** |
 | its machine is `UNKNOWN` (resynchronising, usually milliseconds) | unknown | unknown |

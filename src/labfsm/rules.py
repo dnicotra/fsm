@@ -509,15 +509,16 @@ class ParamPredicates:
         ``trip = on.to(fault).when(current.above(2.0) | current.unreliable())`` trips when
         the current is too high *or* cannot be read.
 
-        False while the value has simply not been read yet (just after start-up), and for
-        an excluded child. Unknown only while a related machine is being resynchronised
+        False while the value has simply not been read yet (just after start-up), while it
+        is not polled in the machine's state (``polled_in``), and for an excluded child.
+        Unknown only while a related machine is being resynchronised
         (``UNKNOWN``, usually milliseconds), so that a reconnection does not trip.
         """
         return Lambda(self._unreliable, lambda: f"{self.label}.unreliable()")
 
     def _unreliable(self, machine: Any) -> Truth:
         _, quality, _ = self._read(machine)
-        return quality != "ok"
+        return quality == "error"  # "stale": not polled in this state, nothing is wrong
 
 
 class OwnParamRef(ParamPredicates):

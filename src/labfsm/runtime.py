@@ -26,7 +26,7 @@ import logging
 import socket
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
@@ -99,7 +99,7 @@ class ParameterChange:
     value: Any
     """The new value."""
     quality: str
-    """``ok`` or ``error``."""
+    """``ok``, ``error``, or ``stale`` (not polled in the machine's state)."""
     ts: float
     """Time of the change (Unix seconds)."""
     unit: str | None = None
@@ -175,6 +175,17 @@ class _Checked:
     error: str | None = None
 
 
+@dataclass
+class _PollGate:
+    """Whether a reader with ``polled_in`` may poll in the machine's current state."""
+
+    reader: Reader
+    open: bool = True
+    generation: int = 0
+    """Incremented at each change: a read that spans one is discarded."""
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 class _QueuedEventError(Exception):
     """An event that a callback had queued (``self.send(...)``) failed while the event sent
     by the runtime was being processed. ``__cause__`` is the original exception."""
@@ -243,6 +254,8 @@ class MachineHost:
         """Updates of the read being published, held back until all are known."""
         self._tasks: list[asyncio.Task[None]] = []
         self._poll_tasks: dict[str, asyncio.Task[None]] = {}
+        self._gates: dict[str, _PollGate] = {}
+        """By reader name, for the readers polled only in some states."""
         self._subs: list[Subscription] = []
         self._related: list[RemoteMachine] = []
         self._last_published: tuple[Any, ...] | None = None
@@ -270,6 +283,10 @@ class MachineHost:
         self._transitions.clear()
         for name in self.cls.fsm_params:
             param_state(machine, name)
+        self._gates = {
+            r.name: _PollGate(r) for r in self.cls.fsm_readers.values() if r.polled_in is not None
+        }
+        self.sync_polling()
         self._meta = build_meta(self.name, machine)
 
     async def start(self) -> None:
@@ -509,6 +526,7 @@ class MachineHost:
     def _record_transition(self, event: str, source: str, target: str) -> None:
         self._transitions.append(_Transition(event, source, target, self._cause()))
         self._transition_count += 1
+        self.sync_polling()
         if self.started:
             self._flush_pending = True
             self.request_evaluate()
@@ -603,6 +621,20 @@ class MachineHost:
 
     def _emit_param(self, msg: ParamMsg, data: bytes) -> None:
         self._emit(f"{subject_base(self.name)}.param.{msg.param}", data)
+
+    @contextlib.contextmanager
+    def _one_group(self) -> Iterator[None]:
+        """Hold back the parameter updates published inside, then send them as one group.
+        Never await inside. A nested use joins the outer group."""
+        if self._group is not None:
+            yield
+            return
+        self._group = []
+        try:
+            yield
+        finally:
+            group, self._group = self._group, None
+            self._emit_group(group)
 
     def _emit_group(self, group: list[tuple[ParamMsg, bytes]]) -> None:
         """Send the updates of one read, all but the last marked ``more`` (which does not
@@ -840,6 +872,7 @@ class MachineHost:
         logic wins), then interrupting commands, then ordinary commands in arrival order.
         """
         assert self.machine is not None
+        self.sync_polling()
         action = self._action
         if action is not None and action.kind == "cmd" and self.state != action.seen_state:
             # A command's callback is still running in the new state: show that state now.
@@ -1037,7 +1070,7 @@ class MachineHost:
         if self.rules_halted:
             return None
         assert self.machine is not None
-        current = self.active
+        current = self._active_for_rules()
         enabled: set[str] | None = None
         for rule in self.rules.rules:
             if not rule.interrupt or not (rule.sources & current):
@@ -1117,7 +1150,7 @@ class MachineHost:
             return True
 
         try:
-            await self.rules.run(self.machine, lambda: self.active, fire, self.name)
+            await self.rules.run(self.machine, self._active_for_rules, fire, self.name)
         except RuleLoopError as err:
             self.rules_halted = True
             self.log("error", "automatic transitions halted until the next command")
@@ -1207,15 +1240,65 @@ class MachineHost:
             return None
         return coerced
 
+    def _active_for_rules(self) -> set[str]:
+        """The active states, once the parameters not polled in them are marked stale."""
+        self.sync_polling()
+        return self.active
+
+    def sync_polling(self) -> None:
+        """Apply ``polled_in`` to the machine's current state: called whenever it may have
+        changed, and before anything uses parameter values, so that no rule sees a value
+        of a parameter that is not polled any more. Cheap when nothing changed."""
+        for gate in self._gates.values():
+            is_open = self._in_polled_state(gate.reader)
+            if is_open == gate.open:
+                continue
+            gate.open = is_open
+            gate.generation += 1
+            gate.changed.set()  # wakes the poll loop
+            if not is_open:
+                self._mark_not_polled(gate.reader)
+
+    def _in_polled_state(self, reader: Reader) -> bool:
+        return reader.polled_in is None or not self.active.isdisjoint(reader.polled_in)
+
+    def _mark_not_polled(self, reader: Reader) -> None:
+        """The machine left the states in which ``reader`` is polled: what it read is now
+        ``stale``. Quality ``error`` goes too, since a reader that is not polled does not
+        fail. A setting keeps the value it was given."""
+        machine = self.machine
+        assert machine is not None
+        if not self._pollable(reader):
+            return
+        text = f"not polled in this state (polled in: {', '.join(reader.polled_in or ())})"
+        with self._one_group():
+            for name in reader.outputs:
+                st = param_state(machine, name)
+                if st.too_large or st.quality == "stale":
+                    continue  # too large to be published in any state, or already marked
+                if not isinstance(self.cls.fsm_params[name], Setting):
+                    publish_param(machine, name, st.value, "stale", text, changed=True)
+                elif st.quality == "error":
+                    publish_param(machine, name, st.value, "ok", None, changed=True)
+
+    def _pollable(self, reader: Reader) -> bool:
+        """Whether ``reader`` has a method (it may be set to ``None`` in ``__init__``) and an
+        interval."""
+        return (
+            getattr(self.machine, reader.name, None) is not None
+            and reader_state(self.machine, reader.name).every is not None
+        )
+
     def _start_poll(self, reader: Reader) -> None:
         assert self.machine is not None
         old = self._poll_tasks.pop(reader.name, None)
         if old is not None:
             old.cancel()
-        if getattr(self.machine, reader.name, None) is None:  # e.g. set to None in __init__
+        if not self._pollable(reader):
             return
-        if reader_state(self.machine, reader.name).every is None:
-            return
+        gate = self._gates.get(reader.name)
+        if gate is not None and not gate.open:
+            self._mark_not_polled(reader)  # polling enabled at runtime, in another state
         self._poll_tasks[reader.name] = asyncio.get_running_loop().create_task(
             self._poll(reader), name=f"fsm-poll-{self.name}.{reader.name}"
         )
@@ -1225,10 +1308,19 @@ class MachineHost:
         machine = self.machine
         read = reader.bind(machine)
         st = reader_state(machine, reader.name)
+        gate = self._gates.get(reader.name)
+        generation = 0
         while True:
             every = st.every
             if every is None:
                 return
+            if gate is not None:
+                self.sync_polling()
+                gate.changed.clear()
+                if not gate.open:
+                    await gate.changed.wait()
+                    continue
+                generation = gate.generation
             t0 = time.monotonic()
             try:
                 if inspect.iscoroutinefunction(read):
@@ -1241,19 +1333,33 @@ class MachineHost:
                         results = self._check_outputs(values)
                 else:
                     results = await self.run_blocking(
-                        lambda: self._check_outputs(reader.unpack(read()))
+                        lambda: (
+                            self._check_outputs(reader.unpack(read()))
+                            if self._in_polled_state(reader)  # may have changed in the queue
+                            else []
+                        )
                     )
             except asyncio.CancelledError:
                 raise
             except Exception as err:
                 text = f"{type(err).__name__}: {err}"
                 results = [_Checked(name, error=text) for name in reader.outputs]
+            if gate is not None:
+                self.sync_polling()
+                if gate.generation != generation:
+                    continue  # read, at least in part, in a state where it is not polled
             self._publish_outputs(reader, results)
             st.polls += 1
             if any(r.error is not None for r in results):
                 st.errors += 1
             st.last_poll_duration = time.monotonic() - t0
-            await asyncio.sleep(max(0.0, every - st.last_poll_duration))
+            pause = max(0.0, every - st.last_poll_duration)
+            if gate is None:
+                await asyncio.sleep(pause)
+            else:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(pause):
+                        await gate.changed.wait()
 
     def _check_outputs(self, values: dict[str, Any]) -> list[_Checked]:
         """Validate, encode and compare each value of a read; one that fails does not affect
@@ -1299,8 +1405,7 @@ class MachineHost:
         }
         for text in failures:
             self.log("warning", f"{reader.name} failed: {text}")
-        self._group = []
-        try:
+        with self._one_group():
             for r in results:
                 if r.error is not None:
                     value = param_state(machine, r.param).value  # the last good one
@@ -1316,9 +1421,6 @@ class MachineHost:
                         changed=True,
                         large=r.large,
                     )
-        finally:
-            group, self._group = self._group, None
-            self._emit_group(group)
 
     def set_poll_interval(self, name: str, every: float | None) -> None:
         """Change at runtime how often a parameter is read (expert action).
@@ -1386,6 +1488,7 @@ class MachineHost:
             old = self.state
             self.machine.current_state_value = _state_value(self.machine, state)
             self._transitions.append(_Transition("<forced>", old, state, cmd.sender))
+            self.sync_polling()
             self.log("warning", f"FORCED state {old} -> {state} by {cmd.sender or '?'}")
             self.request_evaluate()
             return state
@@ -1473,6 +1576,7 @@ def _param_meta(cls: type[DistributedStateMachine], param: Param[Any]) -> ParamM
     reader = reader_of(cls, param.name)
     if reader is not None:
         meta.reader, meta.every = reader.name, reader.every
+        meta.polled_in = None if reader.polled_in is None else list(reader.polled_in)
     return meta
 
 

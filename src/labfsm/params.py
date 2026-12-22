@@ -47,6 +47,20 @@ class ParamState:
     """A large value kept encoded only (``value`` is ``None``; decoded on access)."""
 
 
+def state_ids(polled_in: Sequence[str] | None) -> tuple[str, ...] | None:
+    """Check the form of a ``polled_in`` option (its names are checked with the class).
+
+    Args:
+        polled_in: State ids, or ``None``.
+    """
+    if polled_in is None:
+        return None
+    ids = () if isinstance(polled_in, str) else tuple(polled_in)
+    if not ids or not all(isinstance(i, str) for i in ids):
+        raise TypeError(f"polled_in= takes a list of state ids, not {polled_in!r}")
+    return ids
+
+
 def _type_name(tp: Any) -> str:
     if isinstance(tp, type) and issubclass(tp, enum.Enum):
         return "enum"
@@ -99,6 +113,7 @@ class Param(ParamPredicates, Generic[T]):
         description: str | None = None,
         limits: tuple[float, float] | None = None,
         every: float | EllipsisType | None = ...,
+        polled_in: Sequence[str] | None = None,
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
@@ -113,6 +128,8 @@ class Param(ParamPredicates, Generic[T]):
             every: Polling period of ``read_<name>()`` in seconds (``None``: not polled).
                 Not allowed on a parameter read by a :func:`~labfsm.reads` method, which
                 has its own.
+            polled_in: State ids in which ``read_<name>()`` is polled (``None``: any
+                state). Not allowed with a :func:`~labfsm.reads` method either.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first read or write.
         """
@@ -122,6 +139,7 @@ class Param(ParamPredicates, Generic[T]):
         self.limits = limits
         self.every_declared = not isinstance(every, EllipsisType)
         self.every = self.default_every if isinstance(every, EllipsisType) else every
+        self.polled_in = state_ids(polled_in)
         self.deadband = deadband
         self.default = default
         self.name = ""
@@ -331,6 +349,10 @@ class Monitored(Param[T]):
     When one hardware call yields several values, read them with one method decorated with
     :func:`~labfsm.reads` instead of ``read_<name>()``. That reader has the polling period:
     do not declare ``every`` here. If it raises, all its parameters get quality ``"error"``.
+
+    With ``polled_in`` the value is read only while the machine is in one of those states,
+    at once on entering them. In the others it keeps its last value with quality
+    ``"stale"``: comparisons on it are unknown and ``unreliable()`` is false.
     """
 
     kind = "monitored"
@@ -344,6 +366,7 @@ class Monitored(Param[T]):
         description: str | None = None,
         limits: tuple[float, float] | None = None,
         every: float | EllipsisType | None = ...,
+        polled_in: Sequence[str] | None = None,
         deadband: float | None = None,
         default: Any = None,
     ) -> None:
@@ -357,6 +380,8 @@ class Monitored(Param[T]):
             every: Polling period of ``read_<name>()`` in seconds (default: 1.0;
                 ``None``: never polled; the machine assigns the value itself). Not allowed
                 on a parameter read by a :func:`~labfsm.reads` method, which has its own.
+            polled_in: State ids in which it is polled (``None``: any state). Like
+                ``every``, it goes on the :func:`~labfsm.reads` method if there is one.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first read.
         """
@@ -366,6 +391,7 @@ class Monitored(Param[T]):
             description=description,
             limits=limits,
             every=every,
+            polled_in=polled_in,
             deadband=deadband,
             default=default,
         )
@@ -397,6 +423,7 @@ class Setting(Param[T]):
         allowed_in: Sequence[str] | None = None,
         limits: tuple[float, float] | None = None,
         every: float | EllipsisType | None = ...,
+        polled_in: Sequence[str] | None = None,
         deadband: float | None = None,
         default: Any = None,
         immediate: bool = False,
@@ -414,6 +441,9 @@ class Setting(Param[T]):
             every: Period in seconds of reading the value back with ``read_<name>()``
                 (default: ``None``, not read back). Not allowed on a setting read back by
                 a :func:`~labfsm.reads` method, which has its own.
+            polled_in: State ids in which it is read back (``None``: any state). In the
+                others the setting keeps its value and quality ``"ok"``, like one that is
+                not read back.
             deadband: Smallest change that is published (``None``: any change).
             default: Value before the first write.
             immediate: Write at once even while a command is running.
@@ -424,6 +454,7 @@ class Setting(Param[T]):
             description=description,
             limits=limits,
             every=every,
+            polled_in=polled_in,
             deadband=deadband,
             default=default,
         )

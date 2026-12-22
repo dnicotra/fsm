@@ -676,7 +676,7 @@ class _RelParamRef(ParamPredicates):
             return True  # no such parameter on that machine: nothing to trust
         if pv.omitted:
             return None  # too large for the snapshot, being fetched
-        return bool(pv.quality != "ok")
+        return bool(pv.quality == "error")  # "stale": not polled in the machine's state
 
 
 class _ClassParams:
@@ -886,7 +886,8 @@ class ParamView:
 
     @property
     def quality(self) -> str:
-        """``ok``, ``stale`` (machine DEAD/UNKNOWN) or ``error`` (reader raised)."""
+        """``ok``, ``stale`` (machine DEAD/UNKNOWN, or value not polled in its state) or
+        ``error`` (reader raised)."""
         r = self._proxy._remote
         if r is None or not r.alive or not r.synced:
             return "stale"
@@ -895,7 +896,7 @@ class ParamView:
 
     @property
     def error(self) -> str | None:
-        """Error message when quality is ``error``."""
+        """Why the quality is ``error``, or that the value is not polled in this state."""
         pv = self._pv
         return None if pv is None else pv.error
 

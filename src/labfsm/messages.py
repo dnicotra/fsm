@@ -47,6 +47,8 @@ class ParamMeta(BaseModel):
     reader: str | None = None
     """Name of the method that reads the parameter; parameters read by the same call share
     it (``None``: the parameter has no reader)."""
+    polled_in: list[str] | None = None
+    """States in which ``reader`` is polled (``None``: any state)."""
     immediate: bool = False
     """A setting written at once, without waiting for a running command."""
 

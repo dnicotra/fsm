@@ -36,6 +36,7 @@ One method can also [read several parameters](#reading-several-parameters-at-onc
 | `type` | the value's type: `float`, `int`, `bool`, `str`, an `Enum`, a `Literal`, `list[float]`, a pydantic model... |
 | `unit` | shown next to the value |
 | `every` | poll period of `read_x()` in seconds (default 1.0); `None` for a value your code computes (see below) |
+| `polled_in` | states in which `read_x()` is polled (default: all; [below](#polling-only-in-some-states)) |
 | `deadband` | publish only changes larger than this (numbers only) |
 | `limits` | `(low, high)`: the UI shows the value red outside, `outside_limits()` tests it — not enforced |
 | `default` | the value before the first reading |
@@ -61,6 +62,37 @@ runs = Monitored(int, every=None, default=0)
 async def on_stop(self) -> None:
     self.runs = self.runs + 1
 ```
+
+## Polling only in some states
+
+Some readings make sense, or are possible, only in some states: a board's temperature once
+the board is found, a current while the output is on. Name those states in `polled_in`:
+
+```python
+temp = Monitored(float, unit="°C", every=1.0, polled_in=["found", "ready"])
+```
+
+- On entering one of these states from another, the value is read **at once**, then every
+  `every` seconds.
+- In the others `read_temp()` is not called. The parameter keeps its last value with quality
+  **`stale`**: comparisons on it are *unknown*, so no rule fires on an old value, and
+  [`unreliable()`](rules.md#failing-safe-unreliable) is false, since nothing is wrong. A
+  read that fails while polled still gives `error`.
+- After entering, the value stays `stale` until the first new reading: a rule never compares
+  the one from last time.
+- A read still running when the state changes is discarded, its failure included: switching
+  a device off under its reader is not an error.
+- A value your code assigns (`self.temp = 0.0` in `on_enter_off`) is published with quality
+  `ok` as usual. Assign it in an `on_enter_` or `after_` callback; earlier ones run before the
+  state changes, and leaving it then marks the value `stale`.
+
+The names are checked when the class is defined; a compound state stands for all its
+substates. With `@reads`, `polled_in` goes on the decorator, like `every`. A `Setting` that is
+read back may have one too: outside those states it is just not read back, and keeps its
+value and quality `ok`.
+
+Do not use it on a reading that must be watched in every state: a trip on it is blind in the
+states left out.
 
 ## Reading several parameters at once
 
@@ -97,8 +129,8 @@ What happens on each poll:
    key), **every** parameter gets quality `error` with the same message, so
    [`unreliable()`](rules.md#failing-safe-unreliable) is true for each.
 
-`every` belongs to the reader (default 1.0): declaring it on one of the parameters as well is
-an error when the class is defined. So is a parameter with two readers, be it two `@reads`
+`every` (default 1.0) and `polled_in` belong to the reader: declaring them on one of the
+parameters is an error when the class is defined. So is a parameter with two readers, be it two `@reads`
 or a `@reads` and a `read_x()`. Changing the poll interval of one of the parameters at runtime
 changes the reader's, hence that of all of them.
 
@@ -187,8 +219,9 @@ returns. `async` callbacks free the thread at every `await`.
 :   the reader is failing; the value is the last good one.
 
 `stale`
-:   the machine is DEAD or UNKNOWN, or the value is still being fetched; the value is the
-    last one seen.
+:   the machine is DEAD or UNKNOWN, the value is still being fetched, or it is
+    [not polled](#polling-only-in-some-states) in the machine's state (`.error` says so); the
+    value is the last one seen.
 
 Rules see `error` and `stale` values as *unknown*, so they never act on them (see
 [stale information](rules.md#stale-information)).

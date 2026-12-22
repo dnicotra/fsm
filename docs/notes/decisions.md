@@ -336,3 +336,26 @@ and tools subscribed to a parameter's subject would lose it. A lost message is a
 as before, and the snapshot replaces whatever was held. An older proxy ignores the field and
 applies the messages one by one. Two exceptions remain: values too large for the snapshot are
 fetched one by one, and reads of different machines are independent.
+
+## D24 — polling only in some states
+
+`polled_in` on a reader (`Monitored`, a `Setting` read back, or `@reads`) names the states in
+which it is polled. Returning early from the reader left the old value with quality `ok`, so
+rules acted on it; raising made `unreliable()` true, so protective rules tripped.
+
+Outside those states the quality is `stale`. A new quality was rejected: an older proxy
+refuses a message with a quality it does not know, so it would never synchronise with the
+machine, and its rules would silently stop. A live machine never published `stale` before, every
+version knows it, and rules already treat it as unknown. `unreliable()` now means quality
+`error` or a DEAD machine. In a watcher running an older version, `unreliable()` is true for such
+a value: it errs on the safe side.
+
+The machine's state decides, not the timer: `MachineHost.sync_polling` runs after every
+transition, at every scheduler step, before every rule evaluation and before a parameter is
+updated. It marks the parameters stale in the same event-loop step, so no rule of the machine
+can see the new state with an old value. A read that spans a change of its gate is discarded, not
+cancelled: cancelling an `async` reader half-way could leave a reply unread on the
+instrument's connection.
+
+A setting's value is what was asked for, not only what was read, so it is not marked: a
+guard on a setpoint must work before the state in which it is read back.

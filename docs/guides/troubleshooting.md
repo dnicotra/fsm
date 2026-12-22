@@ -101,6 +101,7 @@ predicate (a missing `~`).
   in `__init__`) is not polled.
 - Does its reader have an interval? A `Setting` is read back only with `every=` (or by an
   `@reads` method), and `every=None` means never.
+- Is it read only in some states (`polled_in`)? In the others its quality is `stale`.
 
 "*has no reader: it is not polled*", in reply to a change of the poll interval, means the
 first.
