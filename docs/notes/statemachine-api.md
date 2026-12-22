@@ -122,6 +122,19 @@ The runtime interrupts a command by cancelling the asyncio task that awaits
 - `TransitionNotAllowed(event, configuration)` — rebuilt on the caller side from the remote
   reply with the event and a configuration containing the remote state.
 
+## Event arguments
+
+- The library passes a callback the event's `kwargs` that match its signature and silently
+  drops the others; one that is missing is a `TypeError` from that callback, when the ones
+  before it have already run. labfsm checks commands first (decision D25).
+- `send()` keeps `delay`, `send_id` and `internal` for itself, and the names it injects
+  overwrite an event argument of the same name.
+- `_compat.event_callbacks` lists the callbacks of each event from the (private) `_specs` of
+  transitions and states. `before_<event>`, `on_<event>` and `after_<event>` of a transition with
+  several events are filtered by the event sent; `on_enter_`/`on_exit_` run for each state
+  entered or left, so for the initial children of a compound target too.
+- `prepare_event()` may return more arguments for the callbacks.
+
 ## Diagrams
 
 - `format(machine_or_class, "mermaid" | "dot" | "md" | ...)` renders text diagrams;

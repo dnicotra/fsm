@@ -31,6 +31,7 @@ from ._compat import (
     label_predicate_guards,
     make_offloaded,
 )
+from .arguments import EventSignature, collect_event_signatures
 from .errors import CommandInterrupted
 from .params import Param, Setting, check_states, param_state
 from .proxies import (
@@ -441,6 +442,16 @@ class DistributedMeta(StateMachineMetaclass):
         cls.fsm_relationships = rels
         cls.fsm_rules = rules
         cls.fsm_interrupting = frozenset(interrupting)
+        cls.fsm_event_args = collect_event_signatures(cls) if cls.states else {}
+        for rule in rules:
+            signature = cls.fsm_event_args.get(rule.event, EventSignature(rule.event))
+            for source in sorted(rule.sources):
+                needed = signature.required.get(source)
+                if needed:
+                    raise InvalidDefinition(
+                        f"{name}.{rule.event}: a .when() rule sends no arguments, but from "
+                        f"{source!r} this event needs {min(needed)!r}: give it a default"
+                    )
         registry.register(cls)  # type: ignore[arg-type]
 
 
@@ -454,7 +465,9 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
 
     Conventions: a :class:`~labfsm.Monitored` ``x`` is read by ``read_x()``, or together
     with others by a method decorated with :func:`~labfsm.reads`; a
-    :class:`~labfsm.Setting` ``x`` is written by ``write_x(value)``. Synchronous
+    :class:`~labfsm.Setting` ``x`` is written by ``write_x(value)``. The parameters of an
+    event's callbacks (``on_start(self, run: int)``) are the event's arguments: a runtime
+    refuses an event sent without them, or with invalid ones, before it starts. Synchronous
     callbacks, readers and writers run in the machine's worker thread when hosted.
     """
 
@@ -467,6 +480,8 @@ class DistributedStateMachine(StateMachine, metaclass=DistributedMeta):
     fsm_rules: ClassVar[list[Rule]] = []
     fsm_interrupting: ClassVar[frozenset[str]] = frozenset()
     """Events marked ``.interrupts()``."""
+    fsm_event_args: ClassVar[dict[str, EventSignature]] = {}
+    """The arguments of each event, collected from the callbacks it runs."""
 
     def __init_subclass__(
         cls, domain: str | None = None, name: str | None = None, **kwargs: Any

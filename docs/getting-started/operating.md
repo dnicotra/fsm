@@ -54,7 +54,7 @@ $ export LABFSM_BUS=nats://127.0.0.1:4222
 |---|---|
 | see the whole tree | `labfsm tree` |
 | see one machine, or one value | `labfsm get PSU::PowerSupply`, `labfsm get PSU::PowerSupply.current` |
-| send an event (with arguments) | `labfsm send LAB::Measurement configure`, `labfsm send DAQ::x start run=42` |
+| send an event (with [arguments](../guides/arguments.md)) | `labfsm send LAB::Measurement configure`, `labfsm send DAQ::x start run=42` |
 | interrupt a running command | `labfsm abort LAB::Measurement` |
 | change a setting | `labfsm set PSU::PowerSupply.v_set 12` |
 | follow what happens | `labfsm watch`, `labfsm watch 'HV::*'` |

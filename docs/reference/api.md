@@ -7,6 +7,7 @@ from labfsm import (
     DistributedStateMachine, State, instance,          # machines
     Child, Children, Peer,                             # relationships
     Monitored, Setting, reads,                         # parameters
+    Arg,                                               # event arguments
     predicate, when, interrupts,                       # rules
     Tree, MachineHandle, DomainRuntime,                # running
     DEAD, UNKNOWN,                                     # pseudo-states
@@ -63,6 +64,10 @@ from labfsm import (
       inherited_members: true
       members: [above, below, between, equals, outside_limits, unreliable]
 
+## Event arguments
+
+::: labfsm.Arg
+
 ## Rules
 
 ::: labfsm.rules.Predicate
@@ -108,7 +113,7 @@ from labfsm import (
 ::: labfsm.errors
     options:
       show_root_heading: false
-      members: [DistError, MachineDead, CommandTimeout, CommandInterrupted, CommandRejected, NotOwner, SettingRejected, RuleLoopError, RemoteError, PayloadTooLarge, UnknownMachine]
+      members: [DistError, MachineDead, CommandTimeout, CommandInterrupted, CommandRejected, NotOwner, ArgumentRejected, SettingRejected, RuleLoopError, RemoteError, PayloadTooLarge, UnknownMachine]
 
 ## Testing
 

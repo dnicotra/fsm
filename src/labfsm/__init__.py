@@ -10,7 +10,9 @@ from statemachine.exceptions import TransitionNotAllowed
 
 from ._compat import DistState as State
 from ._compat import interrupts, when
+from .arguments import Arg
 from .errors import (
+    ArgumentRejected,
     CommandInterrupted,
     CommandRejected,
     CommandTimeout,
@@ -37,6 +39,8 @@ __version__ = "1.0.0"
 __all__ = [
     "DEAD",
     "UNKNOWN",
+    "Arg",
+    "ArgumentRejected",
     "Child",
     "Children",
     "CommandInterrupted",

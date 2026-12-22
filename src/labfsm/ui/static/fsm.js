@@ -436,52 +436,239 @@
     }
   }
 
-  /* <sm-button machine="D::M" event="start">Start</sm-button> */
+  /* ------------------------------------------------------- event arguments -- */
+
+  function eventArgs(machine, event) {
+    const meta = machine && machine.meta;
+    return (meta && meta.event_args && meta.event_args[event]) || [];
+  }
+
+  /* One field of an event's form. `value()` returns undefined for "leave it out" and throws
+   * an Error to show to the user. */
+  function argField(arg) {
+    const numeric = arg.type === "float" || arg.type === "int";
+    const has = !arg.required && arg.default !== null && arg.default !== undefined;
+    const fail = (text) => { throw new Error(`${arg.name}: ${text}`); };
+    let input, value;
+    const options = arg.choices || (arg.type === "bool" ? [true, false] : null);
+    if (arg.type === "bool" && !arg.required && !arg.nullable) {
+      input = el("input", { type: "checkbox" });
+      input.checked = Boolean(arg.default);
+      value = () => (input.checked === Boolean(arg.default) ? undefined : input.checked);
+    } else if (options) {
+      // the first, empty option: nothing chosen yet, or None
+      const blank = arg.required || arg.nullable || !options.includes(arg.default);
+      input = el("select", {},
+        blank ? el("option", { value: "", text: "—" }) : null,
+        ...options.map((c, i) => el("option", { value: i, text: arg.type === "bool" ? (c ? "yes" : "no") : c })));
+      if (has && options.includes(arg.default)) input.value = String(options.indexOf(arg.default));
+      const initial = input.value;
+      value = () => {
+        if (!arg.required && input.value === initial) return undefined;
+        if (input.value !== "") return options[Number(input.value)];
+        return arg.nullable ? null : arg.required ? fail("choose a value") : undefined;
+      };
+    } else {
+      const text = numeric || arg.type === "str";
+      const long = !text && arg.type !== "any";
+      input = el(long ? "textarea" : "input", long ? { rows: 2, cols: 28 } : { size: arg.type === "str" ? 20 : 8 });
+      if (!text) input.placeholder = "JSON";
+      if (numeric) {
+        input.type = "number";
+        input.step = arg.type === "int" ? "1" : "any";
+        if (arg.range) { input.min = arg.range[0]; input.max = arg.range[1]; }
+      }
+      const initial = !has ? "" : typeof arg.default === "string" ? arg.default : JSON.stringify(arg.default);
+      input.value = initial;
+      value = () => {
+        const raw = input.value;
+        if (numeric && input.validity.badInput) fail("not a number");
+        if (!arg.required && raw === initial) return undefined;
+        if (raw.trim() === "") {
+          if (arg.nullable) return null;
+          if (arg.required) fail("required");
+          return arg.type === "str" ? raw : undefined;
+        }
+        if (arg.type === "str") return raw;
+        if (numeric) {
+          const n = Number(raw);
+          if (arg.type === "int" && !Number.isInteger(n)) fail("not an integer");
+          if (arg.range && (n < arg.range[0] || n > arg.range[1])) fail(`${n} is outside range [${arg.range[0]}, ${arg.range[1]}]`);
+          return n;
+        }
+        try { return JSON.parse(raw); } catch (e) {
+          if (/^(dict|list|tuple|set)/.test(arg.type) || /^\s*[[{"]/.test(raw)) fail("not valid JSON");
+          return raw;
+        }
+      };
+    }
+    input.name = arg.name;
+    const hints = [arg.description, arg.range ? `${arg.range[0]} … ${arg.range[1]}` : null].filter(Boolean);
+    const node = el("label", { class: "sm-arg", title: hints.join(" — ") || null },
+      el("span", { class: "sm-arg-name", text: arg.name + (arg.required ? " *" : "") }), input,
+      arg.unit ? el("span", { class: "sm-unit", text: arg.unit }) : null);
+    return { name: arg.name, node, input, value };
+  }
+
+  /* Buttons of one event, for <sm-button> and <sm-buttons>. A click sends the event; if some
+   * argument must be given, it opens a form first ("start…"), and if all of them can be left
+   * out, a second button (▾) opens it. `fixed` holds arguments the panel gives. */
+  class EventControl {
+    constructor(host, name, event, fixed = {}) {
+      Object.assign(this, { host, name, event, fixed });
+      this.args = [];
+      this.allowed = false;
+      this.button = el("button", { class: "sm-event", "data-event": event });
+      this.dots = el("span", { class: "sm-dots", text: "…" });
+      this.more = el("button", { class: "sm-more", "data-event": event, title: `${event} with arguments`, "aria-label": `${event} with arguments`, text: "▾" });
+      this.button.addEventListener("click", () => (this.asks() ? this.toggle() : this.send(this.button)));
+      this.more.addEventListener("click", () => this.toggle());
+      this.nodes = [this.button];
+    }
+
+    asks() { return this.args.some((a) => a.required); }
+
+    update(m) {
+      this.allowed = ((m && m.allowed) || []).includes(this.event);
+      this.button.disabled = this.more.disabled = !this.allowed;
+      if (this.submit) this.submit.disabled = !this.allowed || this.sending;
+      const args = eventArgs(m, this.event).filter((a) => !(a.name in this.fixed));
+      const key = JSON.stringify(args);
+      if (key === this.key) return false;
+      this.key = key;
+      this.args = args;
+      if (this.asks()) this.button.append(this.dots); else this.dots.remove();
+      // a panel that fixes some arguments has chosen what the click does: no ▾
+      const more = args.length && !this.asks() && !Object.keys(this.fixed).length;
+      this.nodes = more ? [this.button, this.more] : [this.button];
+      return true;
+    }
+
+    /* Sends the event; the error, if any, is thrown to the form or shown on the element. */
+    async send(button, kwargs = {}, inForm = false) {
+      button.disabled = true;
+      try {
+        await client.send(this.name, this.event, { ...this.fixed, ...kwargs });
+        this.host.flash(null);
+      } catch (e) {
+        if (inForm) throw e;
+        this.host.flash(e);
+      } finally {
+        // a refused or failed event may not change the state, so no update would follow
+        this.update(client.machines.get(this.name));
+      }
+    }
+
+    toggle() {
+      if (this.form) return this.close();
+      this.host.flash(null);
+      this.host.openForm(this);
+      const fields = this.args.map(argField);
+      const error = el("span", { class: "sm-err", role: "alert" });
+      this.submit = el("button", { class: "sm-send", type: "submit", text: "send" });
+      this.form = el("form", { class: "sm-argform", "data-event": this.event, novalidate: true },
+        el("span", { class: "sm-argform-title", text: this.event.replace(/_/g, " ") }),
+        ...fields.map((f) => f.node), this.submit,
+        el("button", { type: "button", text: "cancel", onclick: () => this.close() }), error);
+      const form = this.form;
+      form.addEventListener("keydown", (e) => { if (e.key === "Escape") this.close(); });
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (this.submit.disabled) return;
+        error.textContent = "";
+        const kwargs = {};
+        for (const f of fields) {
+          f.node.classList.remove("sm-error");
+          try {
+            const v = f.value();
+            if (v !== undefined) kwargs[f.name] = v;
+          } catch (err) {
+            f.node.classList.add("sm-error");
+            error.textContent = err.message;
+            f.input.focus();
+            return;
+          }
+        }
+        this.sending = true;
+        try {
+          await this.send(this.submit, kwargs, true);
+          if (this.form === form) this.close();
+        } catch (err) {
+          if (form.isConnected) error.textContent = `${err.type || "Error"}: ${err.message}`;
+          else this.host.flash(err); // closed meanwhile
+        } finally {
+          this.sending = false;
+          this.update(client.machines.get(this.name));
+        }
+      });
+      this.host.append(form);
+      this.update(client.machines.get(this.name));
+      if (fields.length) fields[0].input.focus();
+    }
+
+    close() {
+      if (!this.form) return;
+      this.form.remove();
+      this.form = this.submit = null;
+    }
+  }
+
+  /* <sm-button machine="D::M" event="start" args='{"run": 1}'>Start</sm-button> */
   class SmButton extends SmElement {
     setup() {
       const name = this.getAttribute("machine");
       const event = this.getAttribute("event");
-      const update = (m) => { this.button.disabled = !((m && m.allowed) || []).includes(event); };
-      if (!this.button) {
-        this.button = el("button", { class: "sm-event" });
-        this.button.append(...this.childNodes);
-        if (!this.button.textContent.trim()) this.button.textContent = event;
-        this.replaceChildren(this.button);
-        this.button.addEventListener("click", async () => {
-          this.button.disabled = true;
-          try { await client.send(name, event); this.flash(null); } catch (e) { this.flash(e); }
-          // a refused or failed event may not change the state, so no update would follow
-          update(client.machines.get(name));
-        });
+      if (!this.control) {
+        let fixed = {}, bad = null;
+        try { fixed = JSON.parse(this.getAttribute("args") || "{}"); } catch (e) { bad = e; }
+        if (!bad && (fixed === null || typeof fixed !== "object" || Array.isArray(fixed))) bad = new Error("not an object");
+        this.control = new EventControl(this, name, event, bad ? {} : fixed);
+        const button = this.control.button;
+        button.append(...this.childNodes);
+        if (!button.textContent.trim()) button.textContent = event;
+        this.replaceChildren(button);
+        if (bad) { // never send an event without the arguments the panel meant
+          button.disabled = true;
+          this.flash({ type: "args", message: `not a JSON object: ${this.getAttribute("args")}` });
+          this.control = { broken: true };
+        }
       }
-      this.watch(name, update);
+      if (this.control.broken) return;
+      this.watch(name, (m) => {
+        if (!this.control.update(m)) return;
+        this.control.more.remove();
+        this.control.button.after(...this.control.nodes.slice(1));
+      });
     }
+
+    openForm() {}
   }
 
-  /* <sm-buttons machine="D::M" only="a,b"> : one button per allowed event */
+  /* <sm-buttons machine="D::M" only="a,b"> : the buttons of each allowed event */
   class SmButtons extends SmElement {
     setup() {
       const name = this.getAttribute("machine");
       const only = (this.getAttribute("only") || "").split(",").map((s) => s.trim()).filter(Boolean);
       this.classList.add("sm-buttons");
+      this.controls = this.controls || new Map();
       this.watch(name, (m) => {
         const auto = new Set((m.meta && m.meta.automatic) || []);
         const events = (m.allowed || []).filter((e) => (only.length ? only.includes(e) : !auto.has(e)));
         const urgent = new Set((m.meta && m.meta.interrupting) || []);
+        let changed = false;
+        for (const ev of events) {
+          if (this.controls.has(ev)) continue;
+          const control = new EventControl(this, name, ev);
+          control.button.textContent = ev.replace(/_/g, " ");
+          this.controls.set(ev, control);
+        }
+        // the others too: a form that is open while its event is not allowed cannot be sent
+        for (const control of this.controls.values()) changed = control.update(m) || changed;
+        for (const ev of events) this.controls.get(ev).button.classList.toggle("sm-interrupting", urgent.has(ev));
         const key = events.join(",");
-        if (key === this.dataset.events && this.children.length) return;
+        if (!changed && key === this.dataset.events && this.children.length) return;
         this.dataset.events = key;
-        const buttons = events.map((ev) => {
-          const cls = urgent.has(ev) ? "sm-event sm-interrupting" : "sm-event";
-          const b = el("button", { class: cls, "data-event": ev, text: ev.replace(/_/g, " ") });
-          b.addEventListener("click", async () => {
-            b.disabled = true;
-            try { await client.send(name, ev); this.flash(null); } catch (e) { this.flash(e); }
-            // the buttons are not rebuilt if the same events are allowed (a self-transition)
-            b.disabled = false;
-          });
-          return b;
-        });
+        const buttons = events.flatMap((ev) => this.controls.get(ev).nodes);
         if (!only.length) {
           // interrupts the running command and drops the waiting ones (decision D17)
           const abort = el("button", { class: "sm-abort", title: "interrupt the running command", text: "abort" });
@@ -490,8 +677,14 @@
           });
           buttons.push(abort);
         }
-        this.replaceChildren(...buttons);
+        // an open form stays where it is: moving it would take the focus from its fields
+        for (const node of [...this.children]) if (!node.matches(".sm-argform")) node.remove();
+        this.prepend(...buttons);
       });
+    }
+
+    openForm(control) { // one at a time
+      for (const other of this.controls.values()) if (other !== control) other.close();
     }
   }
 

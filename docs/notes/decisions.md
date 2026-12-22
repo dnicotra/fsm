@@ -358,3 +358,28 @@ instrument's connection.
 
 A setting's value is what was asked for, not only what was read, so it is not marked: a
 guard on a setpoint must work before the state in which it is read back.
+
+## D25 — event arguments are declared by the callbacks
+
+`send("start", run=42)` always worked, but nobody could know that `start` takes a `run`: the UI
+had only buttons without arguments, and a missing argument was a `TypeError` raised half-way,
+after `before_` and `on_exit_` callbacks had touched the hardware. A misspelled optional argument
+was dropped silently.
+
+The signatures of the callbacks already say what an event takes, so they are the declaration
+(`labfsm/arguments.py`), with `Annotated[..., Arg(...)]` for what a signature cannot say. A
+separate declaration on the transition (`idle.to(running, args=...)`) was rejected: it would
+repeat the signature and drift from it. The arguments are collected when the class is defined,
+as readers and rules are; their types are resolved at first use, because an annotation may name
+something defined later in the module. `MachineMeta.event_args` tells UIs and the CLI.
+
+The owner side checks them in `_run_command`, after ownership and before the library sees the
+event, and before an interrupting event interrupts anything. What is *required* depends on the
+source state, since each transition runs other callbacks; the published description, which is
+per event, marks what is required from any of them. A callback that runs only for some active
+children makes an argument known, not required. When the class cannot tell all the callbacks
+(listeners, a model, `**kwargs`, `prepare_event`), unknown arguments pass.
+
+Checking is strict by default, although it refuses calls that used to pass: an unknown argument
+is nearly always a typo, and the sender should hear of it. Rules send no arguments, so a rule on
+an event that needs one could never fire: the class is refused.

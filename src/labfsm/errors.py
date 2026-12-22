@@ -10,6 +10,7 @@ from __future__ import annotations
 from statemachine.exceptions import TransitionNotAllowed
 
 __all__ = [
+    "ArgumentRejected",
     "BusUnreachable",
     "CommandInterrupted",
     "CommandRejected",
@@ -114,6 +115,11 @@ class NotOwner(CommandRejected):
 
 class SettingRejected(CommandRejected, ValueError):
     """A Setting write failed validation (type, range, choices or allowed states)."""
+
+
+class ArgumentRejected(CommandRejected, ValueError):
+    """An event was sent with a missing, unknown or invalid argument. It is refused before
+    any callback runs: nothing happened."""
 
 
 class RuleLoopError(DistError):

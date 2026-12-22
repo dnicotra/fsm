@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Event arguments** (decision D25, [guide](https://dnicotra.github.io/labfsm/guides/arguments/)):
+  the parameters of an event's callbacks (`on_start(self, run: int, comment: str = "")`) are
+  published with the machine. The web UI asks for them in a form, `<sm-button args='{...}'>` gives
+  fixed ones, and `labfsm get` lists them. `Annotated[int, Arg(range=..., unit=...,
+  description=...)]` adds details.
+- **Breaking**: the arguments of an event are checked before it starts, and converted to their
+  annotated types. A missing, unknown or invalid one is refused with the new
+  `ArgumentRejected`; a missing one used to fail half-way through the callbacks, and the others
+  passed unnoticed.
+- **Breaking**: refused when the class is defined: a `.when()` rule on an event with a required
+  argument, and an event argument called `timeout`, `delay`, `send_id` or `internal`, which
+  `send()` keeps for itself.
+- `labfsm send` passes an argument that the event declares as `str` as text (`comment=42`).
 - **`@reads(...)`** (decision D23): one method reads several parameters, for hardware calls
   that yield several values. If it raises, all of them get quality `error`; a value that does
   not convert affects only its own parameter; all are updated together, also for the machines that watch this one

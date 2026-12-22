@@ -55,6 +55,35 @@ class ParamMeta(BaseModel):
     """A setting written at once, without waiting for a running command."""
 
 
+class ArgMeta(BaseModel):
+    """Static description of one argument of an event, for UIs and the CLI."""
+
+    name: str
+    type: str = "any"
+    """Name of the declared type (``any``: none declared, so the value is not checked)."""
+    required: bool = True
+    nullable: bool = False
+    """Whether ``None`` is accepted (``int | None``)."""
+    default: Any = None
+    """What the callback gets if the argument is left out (its ``repr`` if it cannot be
+    sent), when not ``required``."""
+    unit: str | None = None
+    description: str | None = None
+    range: tuple[float, float] | None = None
+    choices: list[Any] | None = None
+
+    def __str__(self) -> str:
+        """As in a function's signature: ``comment: str = ''``."""
+        text = self.name
+        if self.choices is not None:
+            text += ": " + " | ".join(repr(c) for c in self.choices)
+        elif self.type != "any":
+            text += f": {self.type}"
+        if self.nullable and self.type != "any":
+            text += " | None"
+        return text if self.required else f"{text} = {self.default!r}"
+
+
 class MachineMeta(BaseModel):
     """Static description of a machine: states, events, relationships, parameters."""
 
@@ -67,14 +96,27 @@ class MachineMeta(BaseModel):
     events: list[str]
     transitions: list[tuple[str, str, str]] = Field(default_factory=list)
     """(source, event, target) triples, for diagrams."""
+    event_args: dict[str, list[ArgMeta]] = Field(default_factory=dict)
+    """Arguments of the events that take any."""
     automatic: list[str] = Field(default_factory=list)
-    interrupting: list[str] = Field(default_factory=list)
     """Events fired by ``.when()`` rules."""
+    interrupting: list[str] = Field(default_factory=list)
+    """Events marked ``.interrupts()``."""
     children: list[str] = Field(default_factory=list)
     peers: list[str] = Field(default_factory=list)
     params: list[ParamMeta] = Field(default_factory=list)
     panel: dict[str, Any] | None = None
     """Serialised per-machine ``Panel`` layout, if the class declares one."""
+
+    def signature(self, event: str) -> str:
+        """``event`` with its arguments, ``start(run: int, comment: str = '')``; just its
+        name if it takes none.
+
+        Args:
+            event: An event of the machine.
+        """
+        args = self.event_args.get(event)
+        return f"{event}({', '.join(map(str, args))})" if args else event
 
 
 class StateMsg(BaseModel):

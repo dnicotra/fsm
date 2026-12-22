@@ -30,8 +30,9 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from ._compat import enabled_event_ids, refused_event
+from ._compat import enabled_event_ids, has_foreign_callbacks, refused_event
 from .errors import (
+    ArgumentRejected,
     CommandInterrupted,
     CommandRejected,
     NotOwner,
@@ -1059,10 +1060,21 @@ class MachineHost:
             return CommandReply(id=cmd.id, ok=True, new_state=self.state, ignored=True)
         try:
             self.ownership.check(self.name, cmd)
-        except NotOwner as err:
+            if cmd.kind == "event":
+                self._event_arguments(cmd)
+        except (NotOwner, ArgumentRejected) as err:
             self.log("warning", f"rejected {_describe(cmd)} from {cmd.sender or '?'}: {err}")
-            return self._error_reply(cmd, "NotOwner", str(err))
+            return self._error_reply(cmd, _error_type(err), str(err))
         return None
+
+    def _event_arguments(self, cmd: CommandMsg) -> dict[str, Any]:
+        """The arguments of an event, checked and converted for the callbacks it runs from
+        the current state (raises ``ArgumentRejected``)."""
+        signature = self.cls.fsm_event_args.get(cmd.event)
+        if signature is None:  # no such event: python-statemachine refuses it
+            return cmd.kwargs
+        foreign = has_foreign_callbacks(self.machine, _TransitionListener)
+        return signature.check(cmd.kwargs, self.active, open_=foreign)
 
     async def _interrupting_rule(self) -> Rule | None:
         """The first interrupting rule enabled in the current configuration, guards
@@ -1171,8 +1183,9 @@ class MachineHost:
             else:
                 self.ownership.check(self.name, cmd)
                 if cmd.kind == "event":
+                    kwargs = self._event_arguments(cmd)
                     self.log("info", f"command {cmd.event!r} from {cmd.sender or '?'}")
-                    await self._send_local(cmd.event, **cmd.kwargs)
+                    await self._send_local(cmd.event, **kwargs)
                     self._publish_state(sender=cmd.sender)
                     reply = CommandReply(id=cmd.id, ok=True, new_state=self.state)
                 elif cmd.kind == "set":
@@ -1551,7 +1564,8 @@ def short_repr(value: Any, limit: int = 80) -> str:
 
 def _error_type(err: Exception) -> str:
     """The ``error_type`` of a command's reply: what the caller's proxy raises."""
-    if isinstance(err, CommandRejected) and not isinstance(err, (NotOwner, SettingRejected)):
+    known = (ArgumentRejected, NotOwner, SettingRejected)
+    if isinstance(err, CommandRejected) and not isinstance(err, known):
         return "CommandRejected"
     return type(err).__name__
 
@@ -1614,6 +1628,7 @@ def build_meta(
         final_states=[s.id for s in cls.final_states],
         events=list(dict.fromkeys(ev for _, ev, _ in transitions)),
         transitions=transitions,
+        event_args={e: sig.meta() for e, sig in cls.fsm_event_args.items() if sig.args},
         automatic=list(dict.fromkeys(r.event for r in cls.fsm_rules)),
         interrupting=sorted(cls.fsm_interrupting),
         children=[

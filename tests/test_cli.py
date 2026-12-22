@@ -5,14 +5,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import time
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
+from labfsm import DistributedStateMachine, DomainRuntime, State
 from labfsm import cli as cli_module
+from labfsm.messages import ArgMeta
+from labfsm.transport import make_transport
 
 from .conftest import LAB_MACHINES, ROOT, NatsLab, NatsServer, _free_port
 
@@ -27,6 +32,58 @@ def cli(
     expected = code if code is not None else (0 if ok else 1)
     assert proc.returncode == expected, (args, proc.stdout, proc.stderr)
     return proc
+
+
+def test_send_keeps_text_where_the_event_declares_text() -> None:
+    def parse(raw: str, **meta: Any) -> Any:
+        return cli_module._parse_arg(raw, ArgMeta(name="x", **meta))
+
+    assert parse("42", type="str") == "42"
+    assert parse("null", type="str") == "null"
+    assert parse("null", type="str", nullable=True) is None
+    assert parse("42", type="int") == 42
+    assert parse("1", type="enum", choices=["1", "2"]) == "1"
+    assert parse("1", type="enum", choices=[1, 2]) == 1
+    assert cli_module._parse_arg("42", None) == 42
+
+
+def test_send_refuses_timeout_as_an_event_argument() -> None:
+    result = CliRunner().invoke(cli_module.app, ["send", "D::m", "start", "timeout=3"])
+    assert result.exit_code == 2
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)  # coloured in GitHub Actions
+    assert "--timeout" in text
+
+
+@pytest.mark.nats
+async def test_cli_event_arguments(fresh_nats_server: NatsServer) -> None:
+    class Run(DistributedStateMachine, domain="CLI", name="run"):
+        idle = State(initial=True)
+        running = State()
+        start = idle.to(running)
+        stop = running.to(idle)
+        got: tuple[int, str] | None = None
+
+        def on_start(self, run: int, comment: str = "") -> None:
+            self.got = (run, comment)
+
+    runtime = DomainRuntime(make_transport(fresh_nats_server.url), [Run], hb_interval=0.25)
+    await runtime.start()
+    try:
+
+        async def run(*args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            return await asyncio.to_thread(cli, fresh_nats_server, *args, **kwargs)
+
+        out = (await run("get", "CLI::run")).stdout
+        assert "events: start(run: int, comment: str = '')" in out
+        data = json.loads((await run("get", "CLI::run", "--json")).stdout)
+        assert [a["name"] for a in data["event_args"]["start"]] == ["run", "comment"]
+        err = (await run("send", "CLI::run", "start", ok=False)).stderr
+        assert "ArgumentRejected: start: missing argument 'run'" in err
+        out = (await run("send", "CLI::run", "start", "run=42", "comment=7")).stdout
+        assert out.strip() == "running"
+        assert runtime.hosts["CLI::run"].machine.got == (42, "7")  # type: ignore[union-attr]
+    finally:
+        await runtime.stop()
 
 
 @pytest.mark.nats
